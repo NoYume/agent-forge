@@ -86,8 +86,8 @@
 #     whatever the command checks out there. So a commit, a merge, and a push of HEAD or without a branch are refused in it. A
 #     command that only reads passes.
 #   - All words of an array together (`"${A[@]}"`) are read as what `A=(...)` and `A+=(...)` put there. They count as an
-#     element when the command fills the array in another way (`A[1]=x`, `read -a`, `mapfile`) or the shell does (`match`,
-#     `BASH_REMATCH`).
+#     element when the command fills the array in another way (`A[1]=x`, `read -a`, `mapfile`), fills or reads it through a second
+#     name (`declare -n`), or when the shell fills it (`match`, `BASH_REMATCH`).
 #   - Not seen: an alias of git or gh that was set before, one of the shell, or a subcommand from another package
 #     (`git cz`); a script that was already in a file; a file that the command writes for another program than a shell
 #     and runs (`x.py`, `x.mjs`, a `Makefile`); a script that it writes and starts behind a program the guard doesn't
@@ -1165,6 +1165,7 @@ read_commands() {
     if (line ~ /\037\]\](\037|$)/) tests[d + 0] = 0
     if (sums) gsub(/\002/, "", line)
     if (adds && line ~ /\037(mapfile|readarray|read|printf\037-v[^\037]*|set\037[-+][A-Za-z]*A)(\037|$)|\037[{]?[A-Za-z_][A-Za-z0-9_]*\[[^\037]*\]\+?=/) sets = 2   # it may fill an array
+    second = adds && line ~ /\037(declare|typeset|local)\037(.*\037)?-[A-Za-z]*n[A-Za-z]*\037/; if (second) sets = 1   # `local -n r=$1`
     if (other != "" && !others++) { out[++m] = "other"; free++ }
     other = ""
     if (script) runs_text = 1   # a shell with no file reads its input
@@ -1198,6 +1199,7 @@ read_commands() {
       out[++m] = "run\037" outer chain piped "\037" (after == "&" && !piped); rest[m] = inert line
       sure[m] = piped || !fresh || block ? 0 : outer == "" ? 2 : 1
       if (keep && (varies || line ~ ("\037\034?([^\037]*\/)?(git|gh|curl|eval)\037|" shell "\037|\037(cd|pushd)\037.*[$]"))) kept[m]
+      if (second && line ~ /[$]/) kept[m]
       if (later) { kept[m]; helper[m] = program }
       if (program == "ssh") { split("", by_ssh); if (!(place(program) in prints)) for (k = taken + 1; k <= waiting; k++) by_ssh[k] }
       if (swap != "" && swap != "{}") {   # once more with the {} that xargs has without an -I
@@ -1631,6 +1633,7 @@ known() {
     elif [[ $name == set_PWD ]]; then value=$here
     elif [[ $name == set_OLDPWD ]]; then value=$left
     elif [[ $name == set_SHELL || $name == set_BASH ]]; then value=/bin/bash
+    elif [[ $adds == 1 && $refs == *" ${name#set_}="* ]] && real_name "${name#set_}" && [[ -n ${!whose+set} ]]; then value=${!whose}
     else is_set=0; fi
     before=${rest%%"$whole"*}; rest=${rest:${#before}+${#whole}}
     [[ $is_set == 0 || ( $value != $'\035'* && $op != '['* ) ]] || of_array "$1"
@@ -1816,8 +1819,23 @@ operate() {
   esac
 }
 # In the second reading a `+=` counts for nothing, because the shell may skip it or run it in a shell of its own.
+refs=''   # ` r=A ` for each second name that a `declare -n` gives a variable: for the sixth reading, what sets r sets A
+# Puts in whose the variable that the second name $1 stands for, as set_NAME.
+real_name() {
+  local rest count=0
+  whose=$1
+  while [[ $refs == *" $whose="* ]] && (( count++ < 9 )); do rest=${refs##*" $whose="} whose=${rest%% *}; done
+  is_name "$whose" && whose=set_$whose
+}
 set_variable() { # set_variable NAME=value, or NAME+=value
-  local rest name=set_${1%%=*} text=${1#*=}
+  local rest name=${1%%[+=]*} text each targets=() count=0 own=${1%%[+=]*}
+  while [[ $refs == *" $name="* ]] && (( count++ < 9 )); do   # a second name may stand for another one
+    rest=${refs##*" $name="} text=${1#*=}
+    [[ $rest != ' '* ]] || { refs+=" $name=$text "; return 0; }   # `declare -n r; r=A`
+    if (( adds )); then set -- "${rest%% *}${1:${#name}}"; else targets+=("${rest%% *}"); fi
+    name=${rest%% *}
+  done
+  name=set_${1%%=*} text=${1#*=}
   is_name "${name%+}" || return 0
   (( ! cautious )) || [[ $name != *+ ]] || return 0
   known "$text"
@@ -1845,6 +1863,8 @@ set_variable() { # set_variable NAME=value, or NAME+=value
   (( ${#filled} < 2000 )) || filled='$'
   printf -v "$name" %s "$filled"
   turns+=("$name=$filled")
+  [[ ! $filled =~ [(]element[)]([A-Za-z0-9_]+) || ${BASH_REMATCH[1]} == "$own" ]] ||   # an element of another array
+    for each in "${targets[@]}"; do ! is_name "$each" || printf -v "set_$each" %s "$filled"; done
 }
 # Arrays that a shell fills by itself: the ones that a command waits for, and the others.
 shell_fills='match|MATCH|reply|MAPFILE|BASH_REMATCH' shell_sets='mbegin|mend|argv|psvar|fignore|watch|(f|cd|man|mail|module_)?path|PIPESTATUS|pipestatus|FUNCNAME|func(file|source)?(stack|trace)|historywords|DIRSTACK|dirstack|GROUPS|BASH_[A-Z]+|COPROC'
@@ -1906,7 +1926,11 @@ note_filled() {
     [[ -z $name || ! $how$kind =~ ^all|\[$ ]] || fill_array "$name"
   done
 }
-fill_array() { set_variable "$1="$'\035${(element)'"$1"$'[@]}\035'; }
+fill_array() {
+  local name=${refs##*" $1="}
+  set_variable "$1="$'\035${(element)'"$1"$'[@]}\035'
+  [[ $refs != *" $1="* ]] || set_variable "${name%% *}="$'\035${(element)'"${name%% *}"$'[@]}\035'   # and the array that it is a second name for
+}
 # Where such a word passes: refuses an element of an array among the words $1 when the command has one of the words $2 anywhere.
 no_element() { ! may_be "$@" || deny "$flagged_text"; }
 may_be() { [[ $1 == *'${(element)'* ]] && grep -Eqi -- "(^|[^[:alnum:]_-])($2)([^[:alnum:]_-]|\$)" <<<"$anywhere"; }
@@ -3964,7 +3988,7 @@ fill_outer() { if [[ $1 == *\$* ]] && (( ! cautious && ${#1} <= 2000 )); then kn
 # Every command in the text $1, and in the text it hands to a shell. The commands of a loop are judged once for each value
 # of its variable. pushed holds the folders that `popd` goes back to, each after a \035.
 judge() {
-  local commands status line words raw split name out each whole joined sure sets names runner in_env bare was from_array k within=$chain chain=$chain outer=() first handed switched=$skips_hooks
+  local commands status line words raw split name named out each whole joined sure sets names runner in_env bare was from_array k within=$chain chain=$chain outer=() first handed switched=$skips_hooks
   local around=${cleared:-0} cleared   # 1 where git starts without the variables of the session
   local far=''   # 1 when the last command is an `ssh` to another machine, for the heredoc that it reads
   local lines=() at given=() values=() loop_at=() loop_name=() loop_next=() loop_end=() loop_from=() loop_full=()
@@ -4105,11 +4129,16 @@ judge() {
         command) [[ ${words[k+1]:-} != -*[vV]* ]] || (( cautious || ! sets )) || break ;;   # it only looks the names up
         export | local | declare | readonly | typeset)   # only names and values follow
           (( sets == 1 && ! cautious )) || { names=1; [[ ${words[k]} != export ]] || names=2; continue; }
-          out=0; [[ ${words[k]} != export ]] || out=1
+          named=0 out=0; [[ ${words[k]} != export ]] || out=1
           for each in "${words[@]:k+1}"; do
             [[ ! $each =~ $hook_names || ! " ${words[*]} " =~ \ (-[a-zA-Z]*n[a-zA-Z]*|[+][a-z]*x[a-z]*)\  ]] || stays_hooked
+            [[ ${words[k]} == export || ! $each =~ ^-[A-Za-z]*n ]] || named=1
             [[ ! $each =~ ^-[A-Za-z]*x ]] || out=1
-            if [[ $elements == 1 && $each == [A-Za-z_]*=\(* ]]; then fill_array "${each%%[+=]*}"   # `declare "A=(x y)"`
+            if [[ $elements$adds != 00 && $named == 1 && $each == [A-Za-z_]* ]]; then
+              (( adds )) || fill_array "${each%%=*}"
+              filled=''; [[ $each != *=* ]] || known "${each#*=}"
+              refs+=" ${each%%=*}=${filled%%[*} "
+            elif [[ $elements == 1 && $each == [A-Za-z_]*=\(* ]]; then fill_array "${each%%[+=]*}"   # `declare "A=(x y)"`
             elif [[ $each == *=* && ${each%%=*} =~ ^[A-Za-z0-9_]+[+]?$ ]]; then set_variable "$each"; fi
             [[ ! $each =~ $holds_command ]] || hold_variable "$each"
             [[ $each == *=* ]] || { known "\$$each"; each=$each=$filled; }
@@ -4486,9 +4515,10 @@ inlined=$cmd starts_text='(^|[[:space:];&|({])(source|\.|eval)[[:space:]]' has_f
 # and a word that may be none beside a command that moves HEAD or names a folder.
 may_be_empty="[[:space:]]([\$\`]|\"\\\$(@|\\{@|\\{[A-Za-z0-9_]+\\[@))" moves='(checkout|switch|rebase|symbolic-ref|bisect|stash)'
 either='\$\{([A-Za-z0-9_]+(#[^{}]*\$|[^{}]*\$\{)|[^{}]*(\+|[]@*#?!$]:?[-=]|\[[1-9][0-9]*\]))|[A-Za-z0-9_]\+?=\(|(\$\(|`)([^()`]|\(([^()]|\([^()]*\))*\))+(echo|printf)[[:space:]<>]'"|$moves.*$may_be_empty|$may_be_empty.*$moves|(-C|cd|pushd|branch)([[:space:]<>]([^;&|]|[<>]&)*)?$may_be_empty"
+by_name='(declare|typeset|local)[[:space:]]+([-+][A-Za-z]+[[:space:]]+)*-[A-Za-z]*n[A-Za-z]*[[:space:]]'   # a name for another variable
 an_element='\$\{?(\(z\)|[=~^!])*[A-Za-z_][A-Za-z0-9_]*\[([^]@*]|[@*]\]([^}+]|$))'
-fills="[\$][{]?($shell_fills)([^A-Za-z0-9_]|\$)|"'(^|[^A-Za-z0-9_])(mapfile|readarray|set[[:space:]]+[-+][A-Za-z]*A|printf[[:space:]]+-v[[:space:]]*["'\'']?[A-Za-z_][A-Za-z0-9_]*\[|(read|unset)[[:space:]<>]'$'([^\n]*[[:space:]])?["\']?(-[A-Za-z]*[aA]|[A-Za-z_][A-Za-z0-9_]*\\[)|["\'][A-Za-z_][A-Za-z0-9_]*\\+?=\\()|=["\']\\(' a_slice='\$\{[A-Za-z0-9_]+:[[:space:]0-9$(-]'
-adds_to='printf[[:space:]]+-v'
+fills="[\$][{]?($shell_fills)([^A-Za-z0-9_]|\$)|"'(^|[^A-Za-z0-9_])(mapfile|readarray|set[[:space:]]+[-+][A-Za-z]*A|printf[[:space:]]+-v[[:space:]]*["'\'']?[A-Za-z_][A-Za-z0-9_]*\[|(read|unset)[[:space:]<>]'$'([^\n]*[[:space:]])?["\']?(-[A-Za-z]*[aA]|[A-Za-z_][A-Za-z0-9_]*\\[)|["\'][A-Za-z_][A-Za-z0-9_]*\\+?=\\()|=["\']\\('"|$by_name" a_slice='\$\{[A-Za-z0-9_]+:[[:space:]0-9$(-]'
+adds_to="$by_name"'|printf[[:space:]]+-v'
 # Each is looked for in the text as typed, and once more as a shell reads it: `re""ad` is a `read`.
 for reading in 1 2 3 4 5 6; do
   cautious=$(( reading == 2 )) doubting=$(( reading == 3 )) elements=$(( reading == 4 || reading == 5 )) from_zero=$(( reading == 3 || reading == 5 )) adds=$(( reading == 6 ))
