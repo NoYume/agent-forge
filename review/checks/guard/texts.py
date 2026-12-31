@@ -302,7 +302,7 @@ def pieces(first: int, last: int, text: str) -> Iterator[Found]:
 
 def unescaped(text: str) -> list[str]:
     """What stood in quotes without its backslashes, and each of its lines when it has several."""
-    text = re.sub(r'\\(["\\$`nt])', lambda escaped: {'n': '\n', 't': '\t'}.get(escaped[1], escaped[1]), text)
+    text = re.sub(r'\\(["\\$`nt]|r(?=\\n))', lambda escaped: {'n': '\n', 't': '\t', 'r': ''}.get(escaped[1], escaped[1]), text)
     return [text, *(text.split('\n') if '\n' in text else [])]
 
 
