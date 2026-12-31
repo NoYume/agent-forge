@@ -8056,6 +8056,11 @@ deny	feature	HUSKY_SKIP_HOOKS=1 git commit -m x
 deny	feature	SKIP=eslint git commit -m x
 deny	feature	SKIP=eslint,prettier git commit --amend --no-edit
 deny	feature	SKIP=eslint; export SKIP; git commit -m x
+deny	feature	export SKIP LANG; SKIP=eslint; export A SKIP; git commit -m x
+deny	feature	B=approved; [ "$D" ] && export SKIP B=bug; gh pr edit 5 --add-label "$B"
+deny	feature	B=push; [ "$D" ] && export SKIP B=log; git "$B" origin main
+deny	feature	B=--no-verify; f() { export LEFTHOOK B=-q; }; git commit "$B" -m x
+allow	feature	B=bug; [ "$D" ] && export SKIP B=ui; gh pr edit 5 --add-label "$B"
 deny	feature	S=eslint; SKIP=$S git commit -m x
 deny	feature	LEFTHOOK=0 git push origin feature/x
 deny	feature	LEFTHOOK=false git push origin feature/x
@@ -8101,6 +8106,7 @@ deny	feature	chmod -x .git/hooks/pre-push
 deny	feature	chmod a-x .githooks/pre-commit
 deny	feature	chmod 644 .husky/pre-commit
 deny	feature	chmod -R 0600 .git/hooks
+deny	feature	f() { chmod -x .git/hooks/pre-commit; git status; }; f
 deny	feature	unlink .git/hooks/pre-commit
 deny	feature	trash .git/hooks/pre-commit
 deny	feature	truncate -s 0 .git/hooks/pre-commit
@@ -8169,6 +8175,8 @@ allow	feature	git rm src/hooks/useAuth.ts
 allow	feature	git mv src/hooks/useAuth.ts src/hooks/use-auth.ts
 allow	feature	git rm docs/a.md && git commit -m x
 allow	feature	mv a.sh .git/hooks/pre-commit
+allow	feature	ls old.txt | xargs mv; git commit -m "fix hooks"
+allow	feature	git commit -m "fix hooks" && mv
 allow	feature	chmod 755 .git/hooks/pre-commit
 allow	feature	chmod 0755 .git/hooks/pre-commit
 allow	feature	chmod u=rwx,go=rx .git/hooks/pre-commit
