@@ -96,14 +96,21 @@ elsewhere() {
   case ${host#*@} in localhost | localhost:* | 127.0.0.1 | 127.0.0.1:* | '[::1]'* | '[localhost'[]:]* | '[127.0.0.1'[]:]*) return 2 ;; esac
 }
 # counts: this repo has a remote on another machine and has fetched from it or pushed to it. A throwaway repo has not: its
-# remote is a folder or a server on this machine, or an address that was never used. It sets remotes to all of them.
+# remote is a folder or a server on this machine, or an address that was never used. A bare clone takes the remote's branches for
+# its own and keeps none in refs/remotes, so in a worktree of a bare repo the address is enough. It sets remotes to all of them.
 counts() {
-  local known name address
+  local known name address main_dir
   remotes=$(git remote -v) || fails "git remote"
   while read -r name address _; do
     elsewhere "$address" || continue
     known=$(git for-each-ref --count=1 "refs/remotes/$name/") || fails "git for-each-ref"
     [ -z "$known" ] || return 0
+    main_dir=$(git rev-parse --path-format=absolute --git-common-dir) || fails "git rev-parse"
+    case $(git rev-parse --is-bare-repository)$(unset GIT_WORK_TREE; git --git-dir="$main_dir" rev-parse --is-bare-repository) in
+      falsetrue) return 0 ;;
+      falsefalse | truetrue) ;;
+      *) fails "git rev-parse" ;;
+    esac
   done <<EOF
 $remotes
 EOF
@@ -245,7 +252,7 @@ follows() {
     return 0
   fi
   # A pull by address, or in a clone that holds one branch only, leaves nothing but a line in FETCH_HEAD.
-  fetched=$(sed -n "s#^${new}[[:space:]]*branch '$branch' of ##p" "$(git rev-parse --git-path FETCH_HEAD)" 2>/dev/null | names)
+  fetched=$(sed -n "s#^${new}[[:space:]]*\(not-for-merge[[:space:]]*\)\{0,1\}branch '$branch' of ##p" "$(git rev-parse --git-path FETCH_HEAD)" 2>/dev/null | names)
   if [ -n "$fetched" ] && printf '%s\n' "$remotes" | awk '{ print $2 }' | names | grep -Fxi -e "$fetched" >/dev/null; then return 0; fi
   # After `git pull origin HEAD` the line holds the address alone, and refs/remotes/origin/HEAD says which branch that is.
   fetched=$(sed -n "s#^${new}[[:space:]]*\([^ ]*\)\$#\1#p" "$(git rev-parse --git-path FETCH_HEAD)" 2>/dev/null | names)
