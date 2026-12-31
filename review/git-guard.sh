@@ -12,7 +12,8 @@
 #     writes, or whether it puts a commit on main or dev.
 #   - No ruleset, branch protection or repo settings changes; no switching a workflow on or off, no keys; no skipping git hooks.
 #   - The git hook of a session (`review/refs-guard`) comes in variables of git, `GIT_CONFIG_COUNT` and the ones beside it. Claude
-#     leaves these and `GIT_EXEC_PATH` as they are, and starts a git without them (`env -i`) only for a few commands that read.
+#     leaves these and `GIT_EXEC_PATH` as they are, and starts a git without them (`env -i`) only to read, for a setting of git, or to
+#     make a repo with `git init` or `git clone`.
 #   - A hook is skipped too by a variable of a hook manager (husky, lefthook, pre-commit, overcommit or simple-git-hooks) for a
 #     commit, a push or another command that starts hooks (`git merge`, `git rebase`, `git cherry-pick`), by the manager's `uninstall`, and by an `rm`, an `mv`, a `chmod`, a `git rm` or a `find -delete` that takes
 #     the hook's file away or lets nobody run it. This holds in a repo that the command itself doesn't make, and for a path whose
@@ -977,6 +978,7 @@ ends_in_n='[[:space:]]["'"'"']?-[aeiopqsvz]*n[aeiopqsvz]*([cCFmStu][^)`;|&}]*)?[
 #   or <chain>                  this chain stands behind a `||`, so its first command may be skipped
 #   args <words> and back       around the commands of a function's body, which come again where the function is called
 #   changed                     printed first: a shell gets a text of the command that another program has changed
+#   unhooks                     a loop, a sum or a builtin such as `printf -v` gives a variable of the hook another value
 # read_commands <text> <cautious> <reacts> [1]: the switches are arguments, because a function sees the variables of its callers. With
 # the 1, every simple command is a run, and a file that it reads or writes is a `<` or a `>` and the name of the file in it.
 # Commands joined by `&&` share a chain: each runs only if the ones before it worked. A chain inside parentheses
@@ -1146,9 +1148,17 @@ read_commands() {
     for (k = 1; k <= length(s); k++) { c = substr(s, k, 1); pattern = pattern (c ~ /[A-Za-z0-9_]/ ? c : c ~ /[\\^]/ ? "\\" c : "[" c "]") }
     return pattern
   }
+  # Whether the command that ends here sets a variable of the hook in another way than with a word that judge reads.
+  function unhooks(   name) {
+    name = "GIT_(CONFIG|EXEC_PATH)[A-Z0-9_]*"
+    return line ~ ("[$][{]" name "::=|^\037" name "\\[[^\037]*=|^(\037(do|then|else|elif|if|while|until|time|!|[{]))*\037(for|select)\037" name) ||
+      (program == "printf" && line ~ ("\037-v\037?" name)) || (program ~ /^(mapfile|readarray|getopts|vared|integer|float)$/ && line ~ ("\037" name)) ||
+      ((program == "let" || (kinds[d] == "(" && tests[d] == 1)) && line ~ ("([+][+]|--)[ \t\037]*" name "|" name "[ \t\037]*([+][+]|--|([-+*/%^&|]|<<|>>)?=([^=]|$))"))   # in a sum
+  }
   # after is "&", "|" or empty: the `&&` or the pipe that follows.
   function end_command(after,   moves, piped, bare, k) {
     end_word(); redirect = ""
+    if (line ~ /GIT_(CONFIG|EXEC_PATH)/ && unhooks()) { out[++m] = "unhooks"; free++ }
     # In front of what runs no program: the words of an array, a sum, what follows a && in a [[ ]], and a pattern of a case.
     inert = elements && (arrays[d] || tests[d + 0] == 1 || (tests[d + 0] && line ~ /^\037[^\037]*$/)) ? "\037:" : ""
     if (line ~ /^(\037(if|while|until|then|do|else|elif|time|!|\{))*\037\[\[(\037|$)/) tests[d + 0] = 1
@@ -1466,6 +1476,7 @@ read_commands() {
         continue
       }
       if (c == "#" && !has) { while (i < n && C[i + 1] != "\n") i++; continue }
+      if (c ~ /[&|<>]/ && d && tests[d] == 1 && (C[i + 1] == "=" || C[i + 1] C[i + 2] == c "=")) { add(c); if (C[++i] != "=") add(C[i++]); add("="); continue }   # in a sum
       if (c ~ /[<>]/ && C[i + 1] == "(" && redirect == "") { open("<"); i++; continue }   # <(...) and >(...) are a word, the name of a file
       if (c ~ /[<>]/ || (c == "&" && C[i + 1] == ">")) {
         fd = ""
@@ -3672,10 +3683,10 @@ is_other_branch() {
   rest=$?; shopt -u nocasematch
   return "$rest"
 }
-# The git commands that move no branch.
-no_move='version|help|status|log|diff|show|rev-parse|rev-list|ls-files|ls-tree|ls-remote|cat-file|config|for-each-ref|describe|blame|grep|add|init|clone|remote|merge-base'
+# The git commands that may run without the variables of the session. They move no branch.
+no_move='version|help|status|log|diff|show|rev-parse|rev-list|ls-files|ls-tree|ls-remote|cat-file|config|for-each-ref|describe|blame|grep|init|clone|merge-base'
 no_move+='|shortlog|diff-index|count-objects|fsck'
-only_shows='^(reflog( show( .*)?)?|worktree list( .*)?|branch --show-current)$'   # nor do these, unlike others that begin the same
+only_shows='^(reflog( show( .*)?)?|worktree list( .*)?|branch --show-current|remote( (-v|--verbose))?( (show|get-url)( .*)?)?)$'   # nor do these, unlike others that begin the same
 step() { # for the -C of judge_git, which starts in either folder too
   folder "$aim" "$1" 1; aim=$reached
   [[ -z $other ]] || { folder "$other" "$1" 1; other=$reached; }
@@ -3970,6 +3981,7 @@ judge() {
       other) others=1; continue ;;
       or) skips=${within:+$within.}${words[1]}; continue ;;
       changed) deny "$changed_text" ;;
+      unhooks) stays_hooked; continue ;;
       args)   # the words of the function around this call wait in callers
         given=()
         for each in "${words[@]:1:${#words[@]}-1}"; do

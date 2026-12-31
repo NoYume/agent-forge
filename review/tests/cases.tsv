@@ -6402,6 +6402,31 @@ deny	feature	GIT_EXEC_PATH=/tmp/x git commit -m x
 deny	feature	export GIT_EXEC_PATH=/tmp/x
 deny	feature	git --exec-path=/tmp/x commit -m x
 deny	feature	env -u GIT_EXEC_PATH -u GIT_CONFIG_COUNT git status
+deny	feature	printf -v GIT_CONFIG_COUNT %s 0; git commit -m x
+deny	feature	printf -vGIT_CONFIG_COUNT 0; ./x.sh
+deny	feature	{ builtin printf -v GIT_EXEC_PATH %s ../bin; git commit -m x; }
+deny	feature	for GIT_CONFIG_COUNT in 0; do git commit -m x; done
+deny	feature	if true; then for GIT_CONFIG_COUNT in 0; do ./x.sh; done; fi
+deny	feature	select GIT_CONFIG_COUNT in 0; do git commit -m x; done
+deny	feature	(( GIT_CONFIG_COUNT = 0 )); git commit -m x
+deny	feature	((GIT_CONFIG_COUNT--)); git commit -m x
+deny	feature	(( n = 0, GIT_CONFIG_COUNT -= 3 )); git commit -m x
+deny	feature	for (( GIT_CONFIG_COUNT = 0; n < 1; n++ )); do git commit -m x; done
+deny	feature	echo $(( --GIT_CONFIG_COUNT )); git commit -m x
+deny	feature	bash -c '(( GIT_CONFIG_COUNT = 0 )); git commit -m x'
+deny	feature	let "GIT_CONFIG_COUNT = 0"; git commit -m x
+deny	feature	let GIT_CONFIG_COUNT--; git commit -m x
+deny	feature	mapfile -t GIT_CONFIG_COUNT <<<0; git commit -m x
+deny	feature	readarray GIT_CONFIG_COUNT <<<0; git commit -m x
+deny	feature	getopts a GIT_CONFIG_COUNT; git commit -m x
+deny	feature	integer GIT_CONFIG_COUNT=0; git commit -m x
+deny	feature	: ${GIT_CONFIG_COUNT::=0}; git commit -m x
+deny	feature	GIT_CONFIG_COUNT[0]=0; git commit -m x
+deny	feature	GIT_CONFIG_KEY_2+=x git status
+deny	feature	env -i git remote update
+deny	feature	env -i git remote add up https://github.com/o/r
+deny	feature	env -i git remote -v set-url origin ../other
+deny	feature	env -i git add -A
 deny	feature	git -c hook.agent-forge-refs-guard.enabled=false commit -m x
 deny	feature	git config hook.agent-forge-refs-guard.command true
 deny	feature	git config --global hook.pre-push.enabled false
@@ -6433,6 +6458,42 @@ allow	feature	exec git commit -m x
 allow	feature	exec env X=1 git commit -m x
 allow	feature	export -p; git commit -m x
 allow	feature	declare -p GIT_CONFIG_COUNT; git commit -m x
+allow	feature	(( GIT_CONFIG_COUNT == 3 )) && git commit -m x
+allow	feature	if (( GIT_CONFIG_COUNT >= 3 )); then git commit -m x; fi
+allow	feature	n=$((GIT_CONFIG_COUNT - 1)); (( n -= GIT_CONFIG_COUNT )); git commit -m x
+allow	feature	for ((i=0;i<GIT_CONFIG_COUNT;i++)); do echo $i; done; git commit -m x
+allow	feature	for v in GIT_CONFIG_COUNT GIT_CONFIG_KEY_0; do printenv $v; done; git commit -m x
+allow	feature	printf '%s=%s\n' GIT_CONFIG_COUNT 3 >> env.txt; printf -v n %s "$GIT_CONFIG_COUNT"; git commit -m x
+allow	feature	let n=GIT_CONFIG_COUNT-1; git commit -m x
+allow	feature	[[ $line == GIT_CONFIG_COUNT=* ]] && git commit -m x
+allow	feature	mapfile -t lines < <(env | grep GIT_CONFIG_COUNT); git commit -m x
+allow	feature	git commit -m "fix: ((GIT_CONFIG_COUNT=0)) is refused"
+allow	feature	ssh robot '(( GIT_CONFIG_COUNT = 0 )); git commit -m x'
+allow	feature	env -i git remote
+allow	feature	env -i git remote -v
+allow	feature	env -i git remote -v show origin
+allow	feature	env -i git remote get-url --all origin
+allow	feature	T=$(mktemp -d); env -i HOME="$T" git -C "$T" remote add origin https://github.com/o/r
+deny	feature	(( GIT_CONFIG_COUNT&=0 )); git fetch
+deny	feature	(( GIT_CONFIG_COUNT|=8 )); git fetch
+deny	feature	(( GIT_CONFIG_COUNT<<=9 )); git fetch
+deny	feature	(( GIT_CONFIG_COUNT>>=9 )); git fetch
+allow	feature	(( GIT_CONFIG_COUNT >= 1 )) && git fetch
+deny	feature	: $((GIT_CONFIG_COUNT&=0)); git fetch
+deny	feature	let 'GIT_CONFIG_COUNT&=0'; git fetch
+deny	feature	(( GIT_CONFIG_COUNT &= 0 )); git fetch
+deny	feature	(( x = 1, GIT_CONFIG_COUNT |= 8 )); git fetch
+allow	feature	(( n <= 5 )) && git fetch
+allow	feature	(( n >= 5 && m <= 3 )) && git fetch
+allow	feature	(( flags &= ~1 )); (( flags <<= 2 )); git commit -m x
+deny	feature	(( n <= 5 )) && git push origin main
+deny	feature	(( n &= 5 )); git push origin main
+deny	feature	(( n <<= 2 )); git push origin main
+deny	feature	[[ $a <= $b ]] || git push origin main
+allow	feature	[[ -f a ]] &>/dev/null; git commit -m x
+allow	feature	for ((i=0; i<=3; i++)); do git fetch; done
+deny	feature	for ((i=0; i<=3; i++)); do git push origin main; done
+allow	feature	x=$(( (a << 2) | 1 )); git commit -m "$x"
 # A merge into main, master or dev, but for an update from the same branch on a remote.
 deny	main	git merge feature/x
 deny	main	git merge other
