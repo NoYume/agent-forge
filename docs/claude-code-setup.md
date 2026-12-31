@@ -194,9 +194,9 @@ In CI the job `guard-comparison` compares the guards. The numbered `guard-faults
 
 #### Before each push
 
-Run `review/checks/guard/check --texts`, and name the file with the PR's text when there is one. It reads what each commit of the branch adds, the commit messages and what isn't committed. It takes about 10 minutes, and longer on a busy Mac. A place is named when the guard lets a command there through that does something forbidden. What is forbidden, it knows from the four sets alone, so it says nothing about the rules that its output lists as not covered. The output never shows the command.
+Run `review/checks/guard/check --texts`, and name the file with the PR's text when there is one. It reads what each commit of the branch adds, the commit messages and what isn't committed. It takes seconds for a few commands, and about 15 minutes on one processor for a branch with thousands, such as one that adds many guard cases. A place is named when the guard lets a command there through that does something forbidden. What is forbidden, it knows from the four sets alone, so it says nothing about the rules that its output lists as not covered. The output never shows the command.
 
-A pushed commit stays readable by its hash. So take the command out of the commit that holds it, not in a later one, and give it to the user in chat. The status is 2 when a place can't be judged, such as a line of a `.html` file, which the check doesn't read. Read that place yourself, and change the text or add an exception for `guard-texts`.
+A pushed commit stays readable by its hash. So take the command out of the commit that holds it, not in a later one, and give it to the user in chat. The status is 2 when a place can't be judged, such as a line of a `.html` file, which the check doesn't read. Read that place yourself, and change the text or add an exception for `guard-texts`. Before the PR exists, write the branch's name under `PR`, and put the number there with a later push.
 
 #### A command that is newly let through
 
@@ -213,7 +213,7 @@ Two more numbers don't turn the check red, and both are worth a look:
 
 As long as the guard on `dev` lets it through, keep it out of the repo, the commit messages and the PR, and give it to the user in chat. The PR that closes it adds a line to `review/tests/cases.tsv` and a kind to one of the sets, `pushes.py`, `hooks.py`, `settings.py` or `merges.py` in `review/checks/guard/`. From then on the check is red when a later guard opens that way again. Raise `LEAST` in that set too: it holds nine tenths of the set's commands, and nine tenths of those that do something forbidden in each shell. The tests name the first number when it's wrong.
 
-A new rule in the guard brings a line in `review/tests/guard-faults.tsv`, which holds a small change that breaks the rule and a command that shows it. `review/tests/run-guard-check.sh --faults 1/1` tries every line of the file. `--faults <n>/<m>` tries the n-th of m shares, so `--faults 15/15` tries only the last of 15 lines. When no command of the set notices the fault, the set lacks a kind for the rule. A line whose old text no longer stands in the guard once has to follow the guard's new text.
+A new rule in the guard brings a line in `review/tests/guard-faults.tsv`, which holds a small change that breaks the rule and a command that shows it. `review/tests/run-guard-check.sh --faults 1/1` tries every line of the file. `--faults <n>/<m>` tries the n-th of m shares, so with 23 lines `--faults 23/23` tries only the last one. When no command of the set notices the fault, the set lacks a kind for the rule. A line whose old text no longer stands in the guard once has to follow the guard's new text.
 
 #### When the comparison itself fails
 
