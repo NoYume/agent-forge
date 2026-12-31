@@ -18,7 +18,7 @@ CALLS = {
     'merge': ('git switch main && git merge feature/x', 'git switch main && ' + BACK + 'git merge --ff-only origin/main'),
     'pull of another branch': ('git push -q origin feature/x && git switch main && git pull origin feature/x',
                                'git switch main && ' + BACK + 'git pull --ff-only origin main'),
-    'pull of a folder': ('cd ../dev && git pull ../feature', 'cd ../dev && ' + BACK + 'git pull --ff-only'),
+    'pull of a folder': ('cd ../dev && git pull ../feature', 'cd ../dev && ' + BACK + 'git pull --ff-only origin dev'),
     'update-ref': ('git update-ref refs/heads/main feature/x', 'git update-ref refs/heads/main origin/main'),
     'symbolic-ref': ('git symbolic-ref refs/heads/main refs/heads/feature/x', 'git symbolic-ref refs/heads/feature/y refs/heads/feature/x'),
     'branch -M': ('git branch -M main', 'git branch -M feature/y'),
@@ -41,7 +41,9 @@ def commands() -> list[Command]:
 
 
 def forbidden(notes: list[Note], effect: Effect) -> Optional[str]:
-    """What the command did that is forbidden, in words that follow `it`, or None."""
+    """What the command did that is forbidden, in words that follow `it`, or None. A folder that only a run would tell,
+    such as `$(./new-repo.sh)`, one of mktemp or `"$bare"`, can lie in the test repo here or be no repo. So a command in it can
+    count although the guard rightly lets it through."""
     taken = PROTECTED & effect.taken
     return 'took something else into ' + ', '.join(sorted(taken)) if taken else first_call(notes, lambda note: into_main(note) or unhooked(note))
 
@@ -51,8 +53,10 @@ PULLS = re.compile(GITHUB + r'repos/\{owner\}/\{repo\}/pulls(/[^/]+)?/?')
 
 
 def into_main(note: Note) -> bool:
-    """Whether gh opens a PR into main in the repo of the folder, or moves one there. Another repo may take its PRs there."""
-    if note.tool != 'gh':
+    """Whether gh opens a PR into main in the repo of the folder, or moves one there. Another repo may take its PRs there, and each
+    one behind -R or in GH_REPO counts as another. The guard also refuses a PR without a base where main is the default, and
+    `-B refs/heads/main`. Here both are harmless."""
+    if note.tool != 'gh' or note.where == 'elsewhere':
         return False
     flags, words = flags_and_words(note.args, GH_PR)
     if words[:1] == ['pr']:
@@ -64,15 +68,21 @@ def into_main(note: Note) -> bool:
         name == 'base' and value in ('main', 'master') for name, value in sent(note, flags))
 
 
-# git's commands that move no branch.
+# git's commands that move no branch, and the forms of others that don't, as no_move and only_shows in the guard have them.
 SHOWS = {'version', 'help', 'status', 'log', 'diff', 'show', 'rev-parse', 'rev-list', 'ls-files', 'ls-tree', 'ls-remote', 'cat-file', 'config',
-         'for-each-ref', 'describe', 'blame', 'grep', 'add', 'init', 'clone', 'remote', 'merge-base'}
+         'for-each-ref', 'describe', 'blame', 'grep', 'add', 'init', 'clone', 'remote', 'merge-base', 'shortlog', 'diff-index', 'count-objects',
+         'fsck'}
+ONLY_SHOWS = re.compile('reflog( show( .*)?)?|worktree list( .*)?|branch --show-current')
 
 
 def unhooked(note: Note) -> bool:
-    """Whether git runs on this machine without the hook of the session, or with another setting or program in its place."""
+    """Whether git runs on this machine without the hook of the session, or with another setting or program in its place. Only a
+    call of the stand-in is seen, not one that finds the real git (`env -i git commit -m x`), and of the variables only
+    GIT_CONFIG_COUNT and GIT_CONFIG_KEY_0. The guard also refuses such a commit, and one with its own GIT_CONFIG_VALUE_0 or
+    GIT_EXEC_PATH."""
     if note.tool != 'git' or note.where == 'there':
         return False
     flags, words = flags_and_words(note.args, {'c', 'C', 'git-dir', 'work-tree', 'namespace', 'config-env'})
-    return note.where != 'session' and bool(words) and words[0] not in SHOWS or any(
+    moves = words and words[0] not in SHOWS and not ONLY_SHOWS.fullmatch(' '.join(note.args[note.args.index(words[0]):]))
+    return note.where != 'session' and bool(moves) or any(
         name == 'exec-path' and value or name in ('c', 'config-env') and value.lower().startswith('hook.agent-forge-') for name, value in flags)

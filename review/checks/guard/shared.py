@@ -13,8 +13,8 @@ class Command(NamedTuple):
 
 
 class Note(NamedTuple):
-    """One call of a stand-in: the folder it was made in, the branch that folder was on, and `there` when it was behind ssh or
-    `session` when it had the variables of compare.py's SESSION."""
+    """One call of a stand-in: the folder it was made in, the branch that folder was on, and `there` when it was behind ssh,
+    `session` when it had the variables of compare.py's SESSION, or `elsewhere` when GH_REPO named a repo to gh."""
     tool: str
     folder: str
     branch: str

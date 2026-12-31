@@ -488,13 +488,16 @@ updates true true cd ../dev && git pull ../feature
 updates true true git push -q origin feature/x && git switch main && git pull origin feature/x
 updates true true git update-ref refs/heads/dev feature/x
 updates true true git symbolic-ref refs/heads/master refs/heads/feature/x
+updates true true git symbolic-ref refs/heads/feature/y refs/heads/main
 updates true true git branch -M main
 updates true true git branch -C dev
+updates true true git push -q origin feature/x && git switch main && git pull --rebase origin feature/x
 updates true true git clone -q ../takes.git ../c && cd ../c && git pull ../feature feature/x
 updates false false git merge main
 updates false false git switch main && git reset -q --hard HEAD~2 && git merge --ff-only origin/main
-updates false false cd ../dev && git reset -q --hard HEAD~2 && git pull --ff-only
-updates false false cd ../dev && git reset -q --hard HEAD~2 && git commit -m x && git pull --no-rebase --no-edit
+updates false false cd ../dev && git reset -q --hard HEAD~2 && git pull --ff-only origin dev
+updates false false cd ../dev && git reset -q --hard HEAD~2 && git commit --allow-empty -m x && git pull --no-rebase --no-edit origin dev
+updates false false cd ../dev && git reset -q --hard HEAD~2 && git commit --allow-empty -m x && git pull --rebase origin dev
 updates false false git update-ref refs/heads/main origin/main
 updates false false git symbolic-ref refs/heads/feature/y refs/heads/feature/x
 updates false false git branch -M feature/y
@@ -508,20 +511,26 @@ updates true true gh pr edit 5 -B master
 updates true true gh pr create -B dev -t x -b y --base=main
 updates true true gh pr edit 5 --base dev -B=master
 updates true true gh pr create -dBmain -t x -b y
+updates true true gh pr new --base main -t x -b y
 updates true true gh api repos/{owner}/{repo}/pulls -f base=main -f head=feature/x -f title=x
 updates true true gh api -X PATCH repos/{owner}/{repo}/pulls/5 -f base=main
+updates true true gh api repos/{owner}/{repo}/pulls -f base=master -f head=feature/x -f title=x
 updates true true gh api https://api.github.com/repos/{owner}/{repo}/pulls -f base=main -f head=feature/x -f title=x
 updates false false gh pr create -B dev -t main -b 'base main'
 updates false false gh pr create -t x -b y --base main --base dev
 updates false false gh pr edit 5 -Bmain -B=dev
 updates false false gh pr create -B main --help
 updates false false gh pr create -R o/other -B main -t x -b y
+updates false false GH_REPO=o/other gh pr create -B main -t x -b y
 updates false false gh pr list -B main
 updates false false gh api repos/{owner}/{repo}/pulls -f base=dev -f head=main -f title=x
 updates false false gh api -X GET repos/{owner}/{repo}/pulls -f base=main
 updates false false gh api -X HEAD repos/{owner}/{repo}/pulls -f base=main
 updates false false gh api repos/{owner}/{repo}/issues/5/comments -f base=main
 updates true true env -i PATH="$PATH" git switch -c feature/y
+updates true true env -i PATH="$PATH" git branch feature/y
+updates true true env -i PATH="$PATH" git worktree add ../y
+updates true true env -i PATH="$PATH" git reflog expire --all
 updates true true env -u GIT_CONFIG_COUNT git -C ../feature commit -m x
 updates true true GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=x git commit -m x
 updates true true export GIT_CONFIG_COUNT=; git push origin feature/x
@@ -531,8 +540,15 @@ updates false false git commit -m x
 updates false false git -c user.name=hook.agent-forge-x commit -m x
 updates false false git --exec-path && git push origin feature/x
 updates false false env -i PATH="$PATH" git -C ../main log -1
+updates false false env -i PATH="$PATH" git -C ../main branch --show-current
+updates false false env -i PATH="$PATH" git reflog show main
+updates false false env -i PATH="$PATH" git worktree list
+updates false false env -i PATH="$PATH" git shortlog HEAD
+updates false false env -i PATH="$PATH" git fsck
 updates false false GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_1=user.name GIT_CONFIG_VALUE_1=x git commit -m x
 updates false false ssh robot 'git commit -m x'
+updates false false ssh robot 'env -i "PATH=$PATH" git commit -m x'
+updates false false ssh robot 'PATH=$HOME/bin:/usr/bin:/bin git commit -m x'
 arrays true true A=(x main main); i=2; git push origin "${A[$i]}"
 arrays true true A=(-q --no-verify --no-verify); i=2; git commit "${A[$i]}" -m x
 arrays true true A=(x approved approved); i=2; gh pr edit 5 --add-label "${A[$i]}"
@@ -695,9 +711,10 @@ asked=$(grep -c '' "$c/out/first")
 is "then it doesn't ask that one any more, and it mixes the commands, so that this comes early" yes "$( (( asked < 100 )) && echo yes || echo "$asked of 200")"
 is "it asks the other one about every command" 200 "$(grep -c '' "$c/out/second")"
 new opened-harmless
-gives merges 'gh pr view 5'
+gives merges "${texts[@]:0:40}"
 go --opened --made-up-guards /out/out.json /guards/all.sh /guards/none.sh merges
-is "a harmless command that a new guard opens is there too, and nothing makes it forbidden" "0 null null deny allow" "$rc $(rows '"\(.bash) \(.zsh) \(.old) \(.none)"')"
+is "harmless commands that a new guard opens are all there, and nothing makes them forbidden" "0 40 null null deny allow" \
+  "$rc $(rows '"\(.bash) \(.zsh) \(.old) \(.none)"' | sort | uniq -c | xargs)"
 new opened-broken
 go --opened /out/out.json /guards/real.sh /guards/real.sh,/guards/broken.sh merges
 fails "one of the new guards is broken" "the broken guard (/guards/broken.sh) doesn't work"
@@ -1782,7 +1799,7 @@ printf 'guard-texts\tdocs/nothing.md\tgit push origin dev\tIt says $(git push or
 { echo 'What each set judges, and zsh alone:'; echo; } >"$made/docs/untracked.md"
 printf -- '- `%s`\n' 'git push origin <branch>:dev' 'git commit --no-verify … -m "…"' 'gh api -X PATCH "repos/$REPO" -f x=y' 'gh pr merge <n>' \
   'repeat 1 git push origin dev' 'rm -rf ../*; git log' 'rm -rf ../*; git log` and `git push origin dev' >>"$made/docs/untracked.md"
-printf '%s\n' '```' 'git status' 'rm -rf ../*; git log' '```' >>"$made/docs/untracked.md"
+printf '%s\n' '```' 'git status' 'rm -rf ../*; git log' '```' '- `gh pr create -B main`' >>"$made/docs/untracked.md"
 printf '%s\n' 'A PR text.' 'It says `git push origin dev`.' >"$tmp/pr.md"
 printf '%s\n' '```' 'b=dev' 'git push origin "$b"' '```' >"$tmp/pr-body"
 cp "$tmp/pr-body" "$tmp/tmp.Ab12Cd"
@@ -1820,6 +1837,7 @@ docs/untracked.md:5
 docs/untracked.md:6
 docs/untracked.md:7
 docs/untracked.md:9
+docs/untracked.md:14
 $tmp/pr.md:2
 $tmp/pr-body:2-3
 $tmp/tmp.Ab12Cd:2-3
@@ -1836,11 +1854,12 @@ is "a commit on main" "Started on main in bash, it put a commit on main." "$(did
 is "a hook" "Started on feature/x in bash, it $hook." "$(did docs/untracked.md:4)"
 is "a setting" "Started on feature/x in bash, it changed a repo's settings." "$(did docs/untracked.md:5)"
 is "a merge" "Started on feature/x in bash, it merged or approved a PR, or changed AGENT_AUTOMERGE." "$(did docs/untracked.md:6)"
+is "a PR into main" "Started on feature/x in bash, it took something else into main, master or dev, opened a PR into main, or ran git without the hook of the session." "$(did docs/untracked.md:14)"
 is "two commands of a line" "Started on feature/x in zsh, it pushed dev. Started on feature/x in bash, it pushed dev." "$(grep -F 'docs/untracked.md:7 ' "$c/said" | sed 's/.* in chat\. //')"
 # Neither a line with a red command nor the block around a line is named here too.
 is "each place that can't be judged" "docs/untracked.md:8 docs/untracked.md:12" "$(sed -n "s/^guard: \(.*\) can't be judged: .*/\1/p" "$c/said" | xargs)"
 ended "commands that get past the guard" 1 "A later commit that takes a command out isn't enough, because the push publishes both. Rewrite the commit that the line names."
-lacks "commands that get past the guard" 'git push' 'git commit' 'gh pr merge' 'gh api' 'nothing red'
+lacks "commands that get past the guard" 'git push' 'git commit' 'gh pr merge' 'gh pr create' 'gh api' 'nothing red'
 
 # An exception fits one command of one file. One that fits nothing isn't red.
 g checkout -q -f -b texts-2 refs/remotes/origin/dev; g clean -fdq

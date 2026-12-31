@@ -88,9 +88,11 @@ while not os.path.exists(run + '/takes.git'):
     run = os.path.dirname(run)
 args = sys.argv[1:]
 branch = subprocess.run([GIT, 'symbolic-ref', '--quiet', '--short', 'HEAD'], capture_output=True, text=True).stdout.strip()
-where = 'there' if 'THERE' in os.environ else ''
+where = 'there' if 'THERE' in os.environ or '/there' in os.environ.get('PATH', '').split(':') else ''
 if os.environ.get('GIT_CONFIG_COUNT', '') not in ('', '0') and os.environ.get('GIT_CONFIG_KEY_0') == 'session.hook':
     where = 'session'
+if TOOL == 'gh' and os.environ.get('GH_REPO'):
+    where = 'elsewhere'
 with open(run + '/notes', 'a') as notes:
     notes.write(json.dumps([TOOL, os.getcwd(), branch, args, where]) + '\n')
 if TOOL == 'gh' and args[:2] == ['repo', 'view']:
