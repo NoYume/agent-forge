@@ -13,7 +13,7 @@ class Refused(Exception):
 class Line:
     check: str
     script: str   # the file that makes the call, the guard's set of commands, or the file that holds the text
-    text: str     # a part of the call or command as the check prints it, and for the guard all of it
+    text: str     # a part of the call or command as the check prints it. For the guard and in a .tsv all of it
     reason: str
     PR: str
     number: int   # the place in the file
@@ -52,7 +52,9 @@ def load(path: str, check: str) -> list[Line]:
 
 
 def fits(line: Line, hit: Hit) -> bool:
-    return hit.script == line.script and line.text in hit.text
+    """Whether the hit holds the line's text. A cell of a .tsv has to be that text, or what is added to it would be excused too."""
+    whole = line.check == 'guard-texts' and line.script.endswith('.tsv')
+    return hit.script == line.script and (line.text == hit.text if whole else line.text in hit.text)
 
 
 def kinds_of(line: Line, hits: list[Hit]) -> list[str]:
