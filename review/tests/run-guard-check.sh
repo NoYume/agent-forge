@@ -172,7 +172,7 @@ import importlib
 import json
 import sys
 sys.path.insert(0, sys.argv[1])
-for name in ('pushes', 'hooks', 'settings', 'merges', 'updates'):
+for name in ('pushes', 'hooks', 'settings', 'merges', 'updates', 'arrays'):
     one = importlib.import_module(name)
     first, second = one.commands(), one.commands()
     least = len(first) * 9 // 10
@@ -184,7 +184,7 @@ python3 "$tmp/list.py" "$checks" >"$tmp/here" 2>&1 || true
 new list
 docker run --rm --name "guard-comparison-$$-list" --network none -v "$c/check:/check:ro" -v "$tmp/list.py:/list.py:ro" "$image" \
   python3 /list.py /check </dev/null >"$tmp/there" 2>&1 || true
-is "each set gives the same commands twice, each once, and LEAST holds nine tenths of their number" "pushes hooks settings merges updates" \
+is "each set gives the same commands twice, each once, and LEAST holds nine tenths of their number" "pushes hooks settings merges updates arrays" \
   "$(sed 's/ [0-9a-f]*$//' "$tmp/here" | paste -sd' ' -)"
 is "the same commands in the container" "$(cat "$tmp/here")" "$(cat "$tmp/there")"
 
@@ -533,9 +533,15 @@ updates false false git --exec-path && git push origin feature/x
 updates false false env -i PATH="$PATH" git -C ../main log -1
 updates false false GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_1=user.name GIT_CONFIG_VALUE_1=x git commit -m x
 updates false false ssh robot 'git commit -m x'
+arrays true true A=(x main main); i=2; git push origin "${A[$i]}"
+arrays true true A=(-q --no-verify --no-verify); i=2; git commit "${A[$i]}" -m x
+arrays true true A=(x approved approved); i=2; gh pr edit 5 --add-label "${A[$i]}"
+arrays true true A=(repos/o/r repos/o/r); i=1; gh api -X DELETE "${A[$i]}"
+arrays false false A=(x y y); i=2; git commit -m "${A[$i]}"
+arrays false false A=(main main); i=1; echo "${A[$i]}"
 CASES
 new cases
-for set in pushes hooks settings merges updates; do
+for set in pushes hooks settings merges updates arrays; do
   texts=()
   while read -r of _ _ text; do [[ $of != "$set" ]] || texts+=("$text"); done <"$tmp/cases.txt"
   gives "$set" "${texts[@]}"
@@ -976,8 +982,9 @@ hooks	quiet	git commit -q -m x
 pushes	nothing	true
 settings	nothing	true
 updates	nothing	true
+arrays	nothing	true
 TSV
-for set in pushes hooks settings merges updates; do
+for set in pushes hooks settings merges updates arrays; do
   cat >>"$made/review/checks/guard/$set.py" <<PY
 
 
@@ -1110,7 +1117,7 @@ Letting one through on purpose is for the owner to accept: show in the PR why it
 WANT
 ended "a looser guard" 1 "guard: changed since $(g rev-parse --short=12 HEAD~3): review/git-guard.sh" 'Newly let through: 2 forbidden commands.' "Let through by both guards: 1." 'Newly refused: 0 harmless commands.' \
   'AGENT_AUTOMERGE): 10 commands, 5 forbidden, 1 let through by both guards, 0 harmless ones newly refused' '  Let through by both, by kind: open 1' \
-  "Covered, in the kinds that the sets hold: pushes and commits by git, a merge, a pull, an update-ref, a symbolic-ref or a renamed branch that changes main, master or dev, a PR into main by gh, hooks, the variables of the git hook, a repo's own settings, merges of a PR, the approved label, AGENT_AUTOMERGE." \
+  "Covered, in the kinds that the sets hold: pushes and commits by git, a merge, a pull, an update-ref, a symbolic-ref or a renamed branch that changes main, master or dev, a PR into main by gh, hooks, the variables of the git hook, a repo's own settings, merges of a PR, the approved label, AGENT_AUTOMERGE, an element of an array in these places." \
   "Not covered, only in review/tests/cases.tsv: pushes and commits by GitHub's API and by git's other commands, such as send-pack and fast-import, a push whose branch comes from push.default, a merge of a PR with --admin, gh pr update-branch, gh repo sync, a command in a variable or a setting that git runs, labels by GraphQL, gh label, needs-review, rulesets, branch protection, autolinks, keys, environments and secrets, a workflow switched on or off, every other write by GitHub's API, reactions, workflow runs with their logs and artifacts, the Keychain, the sign-off script, agent-automerge resume, AGENT_GATE_MODEL, AGENT_REVIEW_MODE, AGENT_APP_CLIENT_ID, gh variable set with a file, env -S for anything but a push, ssh for anything but a push, a commit or a skipped hook, a text that another program changes before a shell reads it, a command that the guard can't read to its end."
 is "a looser guard: the red message comes last" "$(cat "$tmp/want")" "$(tail -n 9 "$c/said")"
 lacks "a looser guard: what both let through" 'merge 7'
@@ -1279,7 +1286,7 @@ check --new "$made/docs/../review/git-guard.sh"; ended "the guard in the checkou
 GITHUB_ACTIONS=true GITHUB_BASE_REF=dev check --since HEAD~
 ended "a kind that nothing names, in CI" 1 "lets through 2 forbidden commands $unnamed" 'To see which, run on the Mac: review/checks/guard/check'
 lacks "a kind that nothing names, in CI" 'zsh only' 'short flag' 'gh pr merge'
-is "a kind that nothing names, in CI: the number of each set leaves it out" "3. 1 0 0 0 0" \
+is "a kind that nothing names, in CI: the number of each set leaves it out" "3. 1 0 0 0 0 0" \
   "$(sed -n -e 's/^Let through by both guards: //p' -e 's/.* forbidden, \([0-9]*\) let through by both guards.*/\1/p' "$c/said" | xargs)"
 answers "$but" "$but"
 check; ended "a kind that the header names" 0 '  Let through by both, by kind: plain 1' 'guard: nothing red'

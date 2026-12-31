@@ -67,7 +67,7 @@ FILES = (GUARD, 'review/checks/exceptions.py', 'review/tests/run-guard-check.sh'
          '.github/verifier/Dockerfile', '.github/verifier/verify-run', '.github/verifier/probe-entry', '.github/agent-gate/model-call.sh')
 REACH = """Covered, in the kinds that the sets hold: pushes and commits by git, a merge, a pull, an update-ref, a symbolic-ref \
 or a renamed branch that changes main, master or dev, a PR into main by gh, hooks, the variables of the git hook, a repo's own \
-settings, merges of a PR, the approved label, AGENT_AUTOMERGE.
+settings, merges of a PR, the approved label, AGENT_AUTOMERGE, an element of an array in these places.
 Not covered, only in review/tests/cases.tsv: pushes and commits by GitHub's API and by git's other commands, such as send-pack \
 and fast-import, a push whose branch comes from push.default, a merge of a PR with --admin, gh pr update-branch, gh repo sync, a \
 command in a variable or a setting that git runs, labels by GraphQL, gh label, needs-review, rulesets, branch protection, \
