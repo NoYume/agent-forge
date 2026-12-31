@@ -344,6 +344,47 @@ Review tally of NoYume/agent-forge: what happened to each finding the review pos
 | #86 | - | pre-existing | review/agent-repo-setup:685 | pre-existing | 0 | see the review of 4e82ff751cd5bc020c2b1a505592ebaee5bf77eb |  |
 | #86 | - | pre-existing | review/agent-repo-setup:684 | pre-existing | 0 | see the review of c61d05f7edaf717eda88392e20c6c11376c8507d |  |
 | #86 | - | pre-existing | review/agent-repo-setup:684 | pre-existing | 0 | see the review of c58357910016f4ac1c31d1a581f48fb0246838e8 |  |
+| #126 | f1 | important | review/git-guard.sh:750 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/126#discussion_r5096799896) |  |
+| #126 | - | pre-existing | review/git-guard.sh:3077 | pre-existing | 0 | see the review of cbb774822ae90a67ccd151f47eb1d9cf78ee6c7a |  |
+| #125 | f1 | important | review/refs-guard:200 |  | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/125#discussion_r5091975973) |  |
+| #125 | f1 | important | review/refs-guard:20 |  | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/125#discussion_r5094138112) |  |
+| #125 | f2 | important | review/git-guard.sh:3064 |  | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/125#discussion_r5094138225) |  |
+| #125 | f3 | important | scripts/link.sh:127 |  | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/125#discussion_r5094138319) |  |
+| #125 | f4 | important | review/git-guard.sh:2688 |  | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/125#discussion_r5094138401) |  |
+| #125 | f5 | important | review/refs-guard:201 |  | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/125#discussion_r5094138475) |  |
+| #125 | f1 | important | scripts/settings.sh:228 | listed | 0 | see the review of 5c6eddaa75470d12d023986913a40cbdb2bafaf1 |  |
+| #123 | f1 | important | review/git-guard.sh:1375 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/123#discussion_r5085689236) |  |
+| #123 | f2 | important | review/git-guard.sh:2579 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/123#discussion_r5085689369) |  |
+| #123 | f3 | important | review/git-guard.sh:783 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/123#discussion_r5087221283) |  |
+| #123 | f4 | important | review/git-guard.sh:2506 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/123#discussion_r5087221430) |  |
+| #123 | f5 | important | review/git-guard.sh:2503 | listed, fixed | 0 | see the review of 2de85a5784d5806da8e2aea8bb9b8b91cb423dfc |  |
+| #123 | f6 | important | review/git-guard.sh:2881 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/123#discussion_r5088655335) |  |
+| #123 | f7 | important | review/git-guard.sh:2417 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/123#discussion_r5088655483) |  |
+| #123 | f8 | important | review/tests/run.sh:95 | listed, fixed | 0 | see the review of 0b5a6f766591a1f45cbcb87517eeb84113c4c0fa |  |
+| #123 | f9 | important | review/git-guard.sh:2558 | intentional | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/123#discussion_r5090649905) |  |
+| #123 | - | pre-existing | review/git-guard.sh:3312 | pre-existing | 0 | see the review of 0b5a6f766591a1f45cbcb87517eeb84113c4c0fa |  |
+| #121 | f1 | important | review/settings-guard:23 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/121#discussion_r5082844650) |  |
+| #120 | - | - | - | clean | - | - |  |
+| #120 | - | pre-existing | .github/agent-gate/review.jq:244 | pre-existing | 0 | see the review of aa196ea367792ca4a4bfc3282a50b5342c1bb4f3 |  |
+| #119 | f1 | important | skills/to-tickets/SKILL.md:63 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/119#discussion_r5081921097) |  |
+| #119 | f2 | important | scripts/link.sh:34 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/119#discussion_r5081921194) |  |
+| #116 | f1 | important | scripts/sync.sh:50 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/116#discussion_r5076956653) |  |
+| #116 | f2 | important | scripts/link.sh:162 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/116#discussion_r5077655169) |  |
+| #116 | f3 | important | scripts/backup.sh:15 | listed, fixed | 0 | see the review of 2b2f8ba57801f5a458f9bfddd615c69c935f21f0 |  |
+| #116 | f4 | important | review/tests/run-settings.sh:13 | listed, fixed | 0 | see the review of 1b55c699e0a57ea35d250fc963fba883be125244 |  |
+| #116 | f5 | important | scripts/sync.sh:74 | listed, fixed | 0 | see the review of 2e45934c8eb522a708390f25c9920843283aebd7 |  |
+| #116 | f6 | important | review/home-guard:37 | listed, fixed | 0 | see the review of 2e45934c8eb522a708390f25c9920843283aebd7 |  |
+| #116 | f7 | important | settings/claude.json:70 | listed | 0 | see the review of a76aed02ce53524cffe65f54c75db04080291ab2 |  |
+| #115 | f1 | important | .github/agent-gate/review.jq:391 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/115#discussion_r5075232343) |  |
+| #115 | f2 | important | .github/agent-gate/review.jq:393 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/115#discussion_r5075232531) |  |
+| #115 | f3 | important | .github/agent-gate/review-apply:200 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/115#discussion_r5076717613) |  |
+| #115 | f4 | important | .github/agent-gate/review-apply:78 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/115#discussion_r5076717864) |  |
+| #115 | f5 | important | review/review-tally:148 | fixed | 0 | see the review of 4e31c75444614f125930d972b5a09c5aedac2b47 |  |
+| #113 | f1 | important | evals/lint-loop/README.md:93 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/113#discussion_r5072666590) |  |
+| #113 | f2 | important | review/review-tally:119 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/113#discussion_r5073051244) |  |
+| #113 | f3 | important | review/review-tally:148 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/113#discussion_r5074106604) |  |
+| #113 | f4 | important | review/templates/agent-repo/.github/agent-gate/checks:300 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/113#discussion_r5074106710) |  |
+| #113 | f5 | important | evals/lint-loop/README.md:51 | fixed | 0 | see [its thread](https://github.com/NoYume/agent-forge/pull/113#discussion_r5075776394) |  |
 
 ## PRs
 
@@ -401,9 +442,18 @@ Review tally of NoYume/agent-forge: what happened to each finding the review pos
 | #88 | 0 | no | 0 | 1 | no | 2 |
 | #87 | 0 | no | 0 | 1 | no | 5 |
 | #86 | 0 | no | 0 | 5 | no | 5 |
+| #126 | 0 | no | 0 | 2 | no | 2 |
+| #125 | 0 | no | 0 | 5 | no | 4 |
+| #123 | 0 | yes | 0 | 2 | no | 4 |
+| #121 | 0 | no | 0 | 3 | no | 2 |
+| #120 | 0 | no | 0 | 2 | no | 1 |
+| #119 | 0 | no | 0 | 2 | no | 2 |
+| #116 | 0 | no | 0 | 4 | no | 6 |
+| #115 | 0 | no | 0 | 2 | no | 4 |
+| #113 | 0 | no | 0 | 3 | no | 5 |
 
-Totals: 52 PRs. Findings: 175 fixed (0 by reply), 2 wrong, 8 intentional, 0 dismissed by the author, 0 didn't matter, 44 left for the owner, 13 listed (6 fixed later). PRs by the most rounds on a finding: 43 at 0, 6 at 1, 2 at 2, 1 at 3 or more. PRs held: 7. Withdrawn on a reply: 10 (0 agreed). Dismissed by the author: 0 (0 agreed). Signed off with no review: 4. Merged with no review and no sign-off: 0. Findings never posted: 0. Nits and Pre-existing notes: 127. Reverts among the 90 merged PRs read: 0. Later fixes: 3.
+Totals: 61 PRs. Findings: 197 fixed (0 by reply), 2 wrong, 9 intentional, 0 dismissed by the author, 0 didn't matter, 50 left for the owner, 21 listed (12 fixed later). PRs by the most rounds on a finding: 52 at 0, 6 at 1, 2 at 2, 1 at 3 or more. PRs held: 8. Withdrawn on a reply: 11 (0 agreed). Dismissed by the author: 0 (0 agreed). Signed off with no review: 4. Merged with no review and no sign-off: 0. Findings never posted: 0. Nits and Pre-existing notes: 152. Reverts among the 99 merged PRs read: 0. Later fixes: 3.
 
 No record: #49, #48, #47, #46, #44, #43, #41, #40, #39, #38, #37, #36, #35, #33, #31, #29, #28, #27, #25, #24, #23, #21, #20, #19, #18, #16, #15, #13, #11, #10, #9, #7, #6, #5, #4, #3, #2, #1
 
-Candidates for the eval: #105, #102, #100, #98, #96, #87, #86
+Candidates for the eval: #126, #123, #121, #120, #115
