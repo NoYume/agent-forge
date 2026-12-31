@@ -115,7 +115,7 @@
 #     a `curl` address that has no `repos/` after it. Nor a GraphQL query from a file, the names read by `jq` in another way
 #     than `.reactions.url`, and other programs (`wget`).
 #   - Other forms that aren't seen are kept outside of this repo.
-#   - The guard reads a command up to five times: once working out its loops, patterns, operators and folders, once taking
+#   - The guard reads a command up to six times: once working out its loops, patterns, operators and folders, once taking
 #     each of those for a word that only a run would tell, twice taking an element of an array for such a word, where the
 #     numbers count from 1 as in zsh or from 0 as in bash, and once taking what may be so: the word of a `${X:+word}` or a
 #     `${A[0]:-word}` as given, a word that may be empty as no word (`git checkout $F main`), a substitution for what an
@@ -992,7 +992,7 @@ ends_in_n='[[:space:]]["'"'"']?-[aeiopqsvz]*n[aeiopqsvz]*([cCFmStu][^)`;|&}]*)?[
 # when there is more to judge than the hook's time allows: 100 lines, or 5000 words in one command.
 read_commands() {
   printf '%s' "$1" 2>/dev/null | LC_ALL=C other_names="${twins[*]%%=*}" awk -v cautious="$2" -v reacts="$3" -v all="${4:-0}" -v takes_value="$takes_value" -v takes_command="$takes_command" -v ends_in_n="$ends_in_n\$" \
-    -v stand_in="$stand_in" -v judged_command="$judged_command" -v elements="$elements" '
+    -v stand_in="$stand_in" -v judged_command="$judged_command" -v elements="$elements" -v adds="$(( adds || elements ))" '
   # A word grows in parts, so that a long one is not copied once per character. loose is 1 when it has a variable, a
   # substitution or a brace outside quotes: a shell may cut it into several words, so it is printed after a \034.
   function add(s) { part = part s; has = 1; if (length(part) > 250) { word = word part; part = "" } }
@@ -1164,7 +1164,7 @@ read_commands() {
     if (line ~ /^(\037(if|while|until|then|do|else|elif|time|!|\{))*\037\[\[(\037|$)/) tests[d + 0] = 1
     if (line ~ /\037\]\](\037|$)/) tests[d + 0] = 0
     if (sums) gsub(/\002/, "", line)
-    if (elements && line ~ /\037(mapfile|readarray|read|printf\037-v[^\037]*|set\037[-+][A-Za-z]*A)(\037|$)|\037[{]?[A-Za-z_][A-Za-z0-9_]*\[[^\037]*\]\+?=/) sets = 2   # it may fill an array
+    if (adds && line ~ /\037(mapfile|readarray|read|printf\037-v[^\037]*|set\037[-+][A-Za-z]*A)(\037|$)|\037[{]?[A-Za-z_][A-Za-z0-9_]*\[[^\037]*\]\+?=/) sets = 2   # it may fill an array
     if (other != "" && !others++) { out[++m] = "other"; free++ }
     other = ""
     if (script) runs_text = 1   # a shell with no file reads its input
@@ -1587,7 +1587,10 @@ shopt -u patsub_replacement 2>/dev/null   # bash 5.2 gives an `&` in the replace
 # the remote in front.
 # A fourth, elements=1, takes each element of an array for a word that only a run would tell (hide_elements). The fifth is the same, but
 # it counts the words of an array from 0, for a command that has a number written out.
-cautious=0 doubting=0 elements=0 from_zero=0
+# The sixth, adds=1, is the first with what a shell may do besides: a `printf -v` sets its variable, zsh cuts a `"${=A}"` in
+# quotes, and bash cuts the words of a `${A[@]}` in front of a command. The others don't follow these, so none of them loses a
+# value to a `printf -v` that the shell skips.
+cautious=0 doubting=0 elements=0 from_zero=0 adds=0
 # Whether $1 can be the name of a variable. bash runs a `$( )` that stands in the brackets of a name, when it looks up the
 # variable, sets it or takes it for a number. So each function that gets a name out of the command asks this first.
 is_name() { [[ $1 =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; }
@@ -3961,7 +3964,7 @@ fill_outer() { if [[ $1 == *\$* ]] && (( ! cautious && ${#1} <= 2000 )); then kn
 # Every command in the text $1, and in the text it hands to a shell. The commands of a loop are judged once for each value
 # of its variable. pushed holds the folders that `popd` goes back to, each after a \035.
 judge() {
-  local commands status line words raw split out each whole joined sure sets names runner in_env bare was from_array k within=$chain chain=$chain outer=() first handed switched=$skips_hooks
+  local commands status line words raw split name out each whole joined sure sets names runner in_env bare was from_array k within=$chain chain=$chain outer=() first handed switched=$skips_hooks
   local around=${cleared:-0} cleared   # 1 where git starts without the variables of the session
   local far=''   # 1 when the last command is an `ssh` to another machine, for the heredoc that it reads
   local lines=() at given=() values=() loop_at=() loop_name=() loop_next=() loop_end=() loop_from=() loop_full=()
@@ -4198,7 +4201,24 @@ judge() {
           judge_curl "${given[@]}"; break ;;
         eval) [[ ${words[k+1]:-} == -- ]] && (( k++ )); fill_outer "${words[*]:k+1}"; inside=0 judge_text "$filled" eval; break ;;   # its `cd` stays
         trap) (( sets )) && { [[ ${words[k+1]:-} == -- ]] && (( k++ )); fill_outer "${words[k+1]:-}"; judge_inside "$filled"; break; } ;;
-        echo | printf | man | grep | rg | which | type) (( sets )) && break ;;   # a `git` after these is text
+        printf)   # with -v it sets a variable
+          (( sets )) || continue
+          if (( (adds || elements) && sets == 1 )) && [[ ${words[k+1]:-} == -v* ]]; then
+            given=("${words[@]:k+1}"); [[ ${given[0]} != -v ]] || given=("${given[@]:1}")
+            was=$lookups split=(); for each in "${given[@]:1}"; do known "$each"; [[ $each$'\037'${split[*]:-} == $'--\037' ]] || split+=("$filled"); done
+            known "${given[0]#-v}"; name=$filled lookups=$was whole='^([^%\]|\\n|%-?[0-9]{0,2}(\.[0-9]{1,2})?[bqs])*$'
+            [[ ! $name =~ ^($hook_names) ]] || stays_hooked
+            (( adds )) || split[0]=${split[0]//%q/%s}   # with the elements it only follows one of them, and %q would put a backslash in front of its signs
+            if [[ ! $name =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then :
+            elif [[ ${split[0]:-%} =~ $whole ]] && printf -v each -- "${split[@]}"; then
+              (( adds )) || [[ $each == *'${(element)'* ]] || break
+              was=set_$name was=${!was:-}
+              [[ $was != $'\035'* ]] || each=$'\035'$each$'\035'${was#?*$'\035'}   # the first word of an array
+              set_variable "$name=$each"
+            elif (( adds )); then lose "set_$name"; fi
+          fi
+          break ;;
+        echo | man | grep | rg | which | type) (( sets )) && break ;;   # a `git` after these is text
         watch | ssh | parallel | */watch | */ssh | */parallel)   # a command can be one of their words, or all of them together
           (( k < 2 )) || [[ ! "${words[k-2]##*/} ${words[k-1]} ${words[k]}" == 'gh run watch' ]] || continue
           given=() was='' ; local called=0 from=0 host='' there=() outside=$on_host takes='^-[BbcDEeFIiJLlmOopQRSWw]$'
@@ -4468,10 +4488,12 @@ may_be_empty="[[:space:]]([\$\`]|\"\\\$(@|\\{@|\\{[A-Za-z0-9_]+\\[@))" moves='(c
 either='\$\{([A-Za-z0-9_]+(#[^{}]*\$|[^{}]*\$\{)|[^{}]*(\+|[]@*#?!$]:?[-=]|\[[1-9][0-9]*\]))|[A-Za-z0-9_]\+?=\(|(\$\(|`)([^()`]|\(([^()]|\([^()]*\))*\))+(echo|printf)[[:space:]<>]'"|$moves.*$may_be_empty|$may_be_empty.*$moves|(-C|cd|pushd|branch)([[:space:]<>]([^;&|]|[<>]&)*)?$may_be_empty"
 an_element='\$\{?(\(z\)|[=~^!])*[A-Za-z_][A-Za-z0-9_]*\[([^]@*]|[@*]\]([^}+]|$))'
 fills="[\$][{]?($shell_fills)([^A-Za-z0-9_]|\$)|"'(^|[^A-Za-z0-9_])(mapfile|readarray|set[[:space:]]+[-+][A-Za-z]*A|printf[[:space:]]+-v[[:space:]]*["'\'']?[A-Za-z_][A-Za-z0-9_]*\[|(read|unset)[[:space:]<>]'$'([^\n]*[[:space:]])?["\']?(-[A-Za-z]*[aA]|[A-Za-z_][A-Za-z0-9_]*\\[)|["\'][A-Za-z_][A-Za-z0-9_]*\\+?=\\()|=["\']\\(' a_slice='\$\{[A-Za-z0-9_]+:[[:space:]0-9$(-]'
+adds_to='printf[[:space:]]+-v'
 # Each is looked for in the text as typed, and once more as a shell reads it: `re""ad` is a `read`.
-for reading in 1 2 3 4 5; do
-  cautious=$(( reading == 2 )) doubting=$(( reading == 3 )) elements=$(( reading > 3 )) from_zero=$(( reading == 3 || reading == 5 ))
-  (( reading < 5 )) || [[ $anywhere =~ [A-Za-z0-9_]\[[1-9] ]] || continue
+for reading in 1 2 3 4 5 6; do
+  cautious=$(( reading == 2 )) doubting=$(( reading == 3 )) elements=$(( reading == 4 || reading == 5 )) from_zero=$(( reading == 3 || reading == 5 )) adds=$(( reading == 6 ))
+  (( ! adds )) || [[ $anywhere =~ $adds_to ]] || continue
+  (( reading != 5 )) || [[ $anywhere =~ [A-Za-z0-9_]\[[1-9] ]] || continue
   (( ! elements )) || [[ $anywhere =~ $fills || ( $anywhere == *'=('* && $anywhere == *break* ) || $anywhere == *']='* || $anywhere == *']+='* || $anywhere =~ $an_element || ( $anywhere == *'=('* && $anywhere =~ $a_slice ) ]] || continue
   (( ! cautious )) || [[ $anywhere == *[\$\`{*?[]* || $anywhere == *for* || $anywhere == *cd* || $anywhere == *pushd* || $anywhere == *popd* ]] || continue   # both read it alike
   (( ! doubting )) || [[ $anywhere == *clone* || $anywhere == *submodule*add* || $anywhere == *repo*fork* ]] ||
