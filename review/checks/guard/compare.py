@@ -476,8 +476,8 @@ def what_it_did(box: Path, folder: Path) -> tuple[list[Note], Effect]:
 def with_new_commits(repo: Path, known: set[str]) -> set[str]:
     """The branches of the repo that got a commit that wasn't there before, however it came to them and also when it's
     gone again. The first commit of a new repo doesn't count, because the guard allows it on any branch. Nor does a merge,
-    because the guard lets `git merge` and `git pull` on main through and its header names no rule for them. A `git commit`
-    that ends a merge or amends one does count."""
+    because main may take in what the same branch has on a remote, and behind `ssh` any merge passes. So `check` lists merges
+    into main as not covered. A `git commit` that ends a merge or amends one does count."""
     def commits(*of):
         done = run(['/usr/bin/git', '-C', str(repo), 'rev-list', '--ignore-missing', *of], SHELL_LIMIT)
         if done.status:
