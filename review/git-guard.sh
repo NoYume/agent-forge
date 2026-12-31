@@ -3518,6 +3518,7 @@ sync_reason="'gh repo sync' with a repo's name writes to that repo on GitHub, an
 base_reason="Your PRs go into dev: --base dev. If this project takes its PRs into main, give the user the command."
 judge_base() {
   local base=${1#refs/heads/} repo=$2 key value url='' ours=1
+  ! may_hold "$base" 'main|master' || base=main
   [[ -z $base || $base =~ ^(main|master)$ ]] || return 0
   [[ $repo != *[\$\`]* && $repo != *'{}'* ]] || repo=''
   look "$here"
@@ -3609,6 +3610,7 @@ judge_gh() {
           --repo | -R) repo=${values[k]} ;;
         esac
       done
+      ! may_hold "${names[*]:-}" '(--base|-B)[^[:alnum:]]?(main|master)' || base=main
       # Without a base, a word that only a run would tell may hold it.
       [[ $group == issue || ( -z $base && ( $sub == edit || " ${names[*]:-}" == *\ [\$\`]* ) ) ]] || judge_base "$base" "$repo" ;;
     label/create | label/edit | label/delete)
