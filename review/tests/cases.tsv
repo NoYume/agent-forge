@@ -8262,6 +8262,10 @@ deny	feature	tee l.sh <<'EOF' >/dev/null; source l.sh; p main{nl}p() { git push 
 deny	feature	cat > l.sh <<'EOF' && . l.sh{nl}p() { git push origin "$1"; }{nl}EOF{nl}p main
 allow	feature	cat > l.sh <<'EOF'; . ./l.sh; p feature/x{nl}p() { git push origin "$1"; }{nl}EOF
 allow	feature	cat > l.sh <<'EOF' && bash -n l.sh && . l.sh && run npm test{nl}run() { echo "+ $*"; "$@"; }{nl}EOF
+deny	feature	mkdir -p t 2>/dev/null; cat > t/l.sh <<'EOF'{nl}label() { gh pr edit "$1" --add-label "$2"; }{nl}EOF{nl}. t/l.sh; label 5 approved
+deny	feature	echo start > log.txt; cat >| l.sh <<'EOF'{nl}label() { gh pr edit "$1" --add-label "$2"; }{nl}EOF{nl}if . ./l.sh; then label 5 approved; fi
+deny	feature	cat > l.sh <<'EOF'{nl}label() { gh pr edit "$1" --add-label "$2"; }{nl}EOF{nl}cat >> l.sh <<'EOF'{nl}say() { echo "$1"; }{nl}EOF{nl}. ./l.sh; label 5 approved
+allow	feature	mkdir -p t 2>/dev/null; cat > t/l.sh <<'EOF'{nl}label() { gh pr edit "$1" --add-label "$2"; }{nl}EOF{nl}. t/l.sh; label 5 bug
 # A new repo starts on main, and a push of its current branch creates main on the other side.
 deny	plain	git init -q -b main && git add . && git commit -m init && git remote add origin git@github.com:o/r.git && git push -u origin HEAD
 deny	plain	git init && git add . && git commit -m init && git remote add origin git@github.com:o/r.git && git push -u origin "$(git branch --show-current)"

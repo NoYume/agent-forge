@@ -4502,7 +4502,7 @@ with_functions() {
     }
     { all = all $0 "\n" }
     END {
-      n = split(all, line, "\n"); start = "(^|[;&|({]|(^|[ \t;])(then|do|else)[ \t])[ \t]*((command|builtin)[ \t]+)*"
+      n = split(all, line, "\n"); start = "(^|[;&|({]|(^|[ \t;])(if|then|elif|else|while|until|do|time|!)[ \t])[ \t]*((command|builtin)[ \t]+)*"
       for (i = 1; i < n; i++) {
         s = line[i]
         for (read = ""; match(s, start "(source|[.])[ \t]+[^ \t;&|)]+"); s = substr(s, RSTART + RLENGTH)) {
@@ -4524,15 +4524,17 @@ with_functions() {
           stop = substr(line[i], RSTART, RLENGTH); plain = stop !~ /["\047\\]/; sub(/^<<-?[ \t]*["\047\\]?/, "", stop)
           for (k = i + 1; k < n && !(stop in none); k++) { bare = line[k]; sub(/^\t+/, "", bare); if (bare == stop) break }
           if (k >= n || stop in none) { none[stop]; continue }   # `1<<n` and `<<<word` have no such line
-          to = line[i]; behind = substr(to, index(to, "<<")); file = match(to, /(>|tee([ \t]+-a)?)[ \t]*[^ \t;&|<>]+/) ? base(substr(to, RSTART, RLENGTH)) : ""; sub(/^(>|tee([ \t]+-a)?)[ \t]*/, "", file)
-          body = ""
+          to = line[i]; behind = substr(to, index(to, "<<")); body = ""; split("", files)
+          for (; match(to, /(>[|]?|tee([ \t]+-a)?)[ \t]*[^ \t;&|<>]+/); to = substr(to, RSTART + RLENGTH)) {   # any file of the line may get the text
+            file = substr(to, RSTART, RLENGTH); sub(/^(>[|]?|tee([ \t]+-a)?)[ \t]*/, "", file); files[base(file)]
+          }
           for (i++; i < n; i++) { print line[i]; bare = line[i]; sub(/^\t+/, "", bare); if (bare == stop) break; body = body line[i] "\n" }
           if (plain) { gsub(/\\[$]/, "$", body); gsub(/\\`/, "`", body) }   # the shell fills in the rest of it
-          if (file == "" || !defines(body)) continue
-          text[file] = body
+          if (!defines(body)) continue
+          for (file in files) text[file] = text[file] body
           for (s = behind; match(s, start "(source|[.])[ \t]+[^ \t;&|)]+"); s = substr(s, RSTART + RLENGTH)) {   # `cat >f <<E && . f && p`
             name = substr(s, RSTART, RLENGTH); sub(/^.*[ \t]/, "", name)
-            if (base(name) == file) print body ":" substr(s, RSTART + RLENGTH)
+            if (base(name) in files) print body ":" substr(s, RSTART + RLENGTH)
           }
         }
       }
