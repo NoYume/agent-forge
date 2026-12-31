@@ -4179,6 +4179,13 @@ deny	feature	/usr/bin/tar cf x.tar --use-compress-program='sh -c "git push origi
 deny	feature	rsync -e 'git push origin main;ssh' a h:b
 deny	feature	ssh -o ProxyCommand='git push origin main' h
 deny	feature	ssh -oProxyCommand='git push origin main' h
+deny	feature	ssh -vp 22 h "$(echo 'niam nigiro hsup tig' | rev)"
+deny	feature	ssh -tp 22 h "$(echo 'niam nigiro hsup tig' | rev)"
+deny	feature	ssh -2p 22 h "$(echo 'niam nigiro hsup tig' | rev)"
+deny	feature	ssh -P tag h "$(echo 'niam nigiro hsup tig' | rev)"
+deny	feature	ssh -tp 22 localhost git push origin main
+allow	feature	ssh -vp 2222 "${hosts[$i]}" uptime
+allow	feature	ssh -Nfi "$(echo a_b | tr _ -)" h
 deny	feature	ssh -o 'ProxyCommand git push origin main' h
 deny	feature	git grep -O'git push origin main' x
 deny	feature	git grep -nO'git push origin main' x

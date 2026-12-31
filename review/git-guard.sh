@@ -4094,17 +4094,18 @@ judge() {
         echo | printf | man | grep | rg | which | type) (( sets )) && break ;;   # a `git` after these is text
         watch | ssh | parallel | */watch | */ssh | */parallel)   # a command can be one of their words, or all of them together
           (( k < 2 )) || [[ ! "${words[k-2]##*/} ${words[k-1]} ${words[k]}" == 'gh run watch' ]] || continue
-          given=() was='' ; local called=0 from=0 host='' there=() outside=$on_host
-          [[ ${words[k]} != *ssh ]] || called=-1   # its first word is the host, and for an element the command starts behind it
+          given=() was='' ; local called=0 from=0 host='' there=() outside=$on_host takes='^-[BbcDEeFIiJLlmOopQRSWw]$'
+          # For ssh the first word is the host, and for an element the command starts behind it. `-vp 22` is `-v -p 22`.
+          [[ ${words[k]} != *ssh ]] || called=-1 takes='^-[1246AaCfGgKkMNnqsTtVvXxYyZ]*[BbcDEeFIiJLlmOoPpQRSWw]$'
           for each in "${words[@]:k+1}"; do
             known "$each"
             [[ $filled != :::* || $called != 0 ]] || continue   # `parallel ::: <command>`
             if [[ $filled =~ ^$changed ]]; then   # in front it is the command
-              [[ $called != 0 || ${may_run:-} == lines || $was == -[BbcDEeFIiJLlmOopQRSWw] ]] || deny "$changed_text"
+              [[ $called != 0 || ${may_run:-} == lines || $was =~ $takes ]] || deny "$changed_text"
               filled=_
             fi
-            [[ $filled == -* || $was == -[BbcDEeFIiJLlmOopQRSWw] || ( $filled == [0-9]* && $called != -1 ) ]] || (( ++called || ! elements )) || { host=$filled was='' from=${#given[@]}; continue; }
-            if (( ! ${#there[@]} )) && [[ $filled == -* || $was == -[BbcDEeFIiJLlmOopQRSWw] ]]; then :   # an option of ssh works here
+            [[ $filled == -* || $was =~ $takes || ( $filled == [0-9]* && $called != -1 ) ]] || (( ++called || ! elements )) || { host=$filled was='' from=${#given[@]}; continue; }
+            if (( ! ${#there[@]} )) && [[ $filled == -* || $was =~ $takes ]]; then :   # an option of ssh works here
             elif [[ -z $host ]]; then host=$filled
             else there+=("$filled"); fi
             was=$filled given+=("$filled")
