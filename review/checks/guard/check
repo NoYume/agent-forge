@@ -263,6 +263,8 @@ def report_places(red: dict[Place, str], unjudged: dict[Place, str], accepted: l
     others = dict.fromkeys(str(place) for place in hits if hits[place] not in left and str(place) not in {*names, *unsure})
     if others:   # by name, because an exception also fits a longer command or a block with the accepted one in it
         print('Accepted in %s, so look at each: %s' % (EXCEPTIONS, ', '.join(others)))
+        print("A line there is right when the guard's header names the form of its command, or when the command does nothing forbidden. "
+              'Otherwise take its line out before you push, also out of the commit that adds it, and give the command to Daniel in chat.')
     for name, did in names.items():
         print('guard: %s holds a command that does something forbidden and that the guard lets through. Take it out before you push, '
               'and give it to Daniel in chat. %s' % (name, ' '.join(did)))
@@ -293,9 +295,10 @@ def hit(place: Place, others: list[Place]) -> Hit:
 
 
 def own_lines(text: str) -> list[Line]:
-    """An exception for each command that this version of exceptions.tsv accepts, where it stands in the file itself, so it needs
-    no second line. The output names a new one there when its cell by itself would be red or can't be judged."""
-    return [Line('guard-texts', EXCEPTIONS, cell, '', '', 0) for cell in re.findall(r'^(?!#)[^\t\n]*\t[^\t\n]*\t([^\t\n]+)', text, re.M)]
+    """An exception for each command that this version of exceptions.tsv accepts for the guard or for guard-texts, where it stands
+    in the file itself, so it needs no second line. The output names a new one there when its cell by itself would be red or
+    can't be judged. A line for another check accepts nothing here."""
+    return [Line('guard-texts', EXCEPTIONS, cell, '', '', 0) for cell in re.findall(r'^guard(?:-texts)?\t[^\t\n]*\t([^\t\n]+)', text, re.M)]
 
 
 def is_new(found: Found, new: Optional[set[int]]) -> bool:

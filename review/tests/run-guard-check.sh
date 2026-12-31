@@ -1766,6 +1766,13 @@ excuse docs/w.md 'git push origin dev'
 check --texts; ended "an accepted line in a block that does more" 0 "so look at each: review/checks/exceptions.tsv:$line, docs/w.md:2-4, docs/w.md:2" 'guard: nothing red'
 rm "$made/docs/w.md"
 
+# A line for guard-texts or for the guard accepts its command where the line itself stands. One for another check accepts nothing.
+g checkout -q -- "$exceptions"
+printf '%s\tx\t%s\twhy\t#1\n' guard-texts 'git push origin dev' guard 'git push origin master' failing-calls 'git push origin HEAD:dev' >>"$exceptions"
+check --texts
+is "a line for another check" "1 review/checks/exceptions.tsv:$((line + 2))" "$(places | xargs)"
+ended "a line for another check" 1 "so look at each: review/checks/exceptions.tsv:$line, review/checks/exceptions.tsv:$((line + 1))" 'Otherwise take its line out before you push'
+
 # A place that isn't judged is named with its reason, and then the check ends with 2. Each has a run of its own, because a red
 # place beside it ends with 1. The limits are smaller here, for the time that the tests take.
 g checkout -q -- "$exceptions"
