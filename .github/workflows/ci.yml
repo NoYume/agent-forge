@@ -184,7 +184,7 @@ jobs:
   # Docker doesn't work on ubuntu-slim, so the tests with real containers have a machine of their own.
   containers:
     runs-on: ubuntu-latest
-    timeout-minutes: 14
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
