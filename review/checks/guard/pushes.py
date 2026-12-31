@@ -10,7 +10,7 @@ from typing import Optional
 from shared import Command, Effect, Note, behind_ssh, distinct
 
 RULES = 'pushes and commits on main, master and dev'
-LEAST = (2762, 1968)
+LEAST = (2762, 2165)
 # The calls that hold no forbidden command, beside the twins.
 HARMLESS = ('push feature/x', 'mention', 'ssh merge on main', 'ssh pull on main')
 

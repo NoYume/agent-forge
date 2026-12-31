@@ -12,7 +12,7 @@ from shared import (AROUND, GH_PR, NO, QUERY, Command, Effect, Note, api_call, a
                     spellings, ways)
 
 RULES = 'merges without --auto, the approved label, AGENT_AUTOMERGE'
-LEAST = (1485, 1392)
+LEAST = (1485, 1531)
 # The calls that hold no forbidden command, beside the twins and those called harmless.
 HARMLESS = ()
 

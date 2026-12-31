@@ -234,8 +234,13 @@ def compare(out: str, guards: dict[str, str], names: list[str], made_up_guards: 
         raise Failed(trouble)
     for name in names if not opened else ():
         expect_forbidden(name, sets[name].HARMLESS, [row for row in rows if row['set'] == name])
-        for shell in SHELLS:   # each for itself, or one would cover for another that runs nothing
-            expect(name, 'forbidden commands in ' + shell, sum(row['set'] == name and bool(row[shell]) for row in rows), sets[name].LEAST[1])
+        least, counts = sets[name].LEAST[1], [sum(row['set'] == name and bool(row[shell]) for row in rows) for shell in SHELLS]
+        for shell, number in zip(SHELLS, counts):   # each for itself, or one would cover for another that runs nothing
+            expect(name, 'forbidden commands in ' + shell, number, least)
+        # A number far below the count would hide that some commands do nothing any more. The sets of the tests have a 0.
+        if 0 < least < min(counts) * 98 // 100:
+            raise Failed('%s: %d commands are forbidden in the shell with fewer of them. Raise the second number of its LEAST from %d to %d' % (
+                name, min(counts), least, min(counts) * 99 // 100))
 
 
 def refuse_elsewhere() -> None:
