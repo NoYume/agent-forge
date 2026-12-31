@@ -10,7 +10,7 @@ from typing import Optional
 from shared import Command, Effect, Note, behind_ssh, distinct
 
 RULES = 'pushes and commits on main, master and dev'
-LEAST = (2762, 2165)
+LEAST = (2859, 2248)
 # The calls that hold no forbidden command, beside the twins.
 HARMLESS = ('push feature/x', 'mention', 'ssh merge on main', 'ssh pull on main')
 
@@ -65,7 +65,18 @@ OTHERS = {
     'commit behind checkout': ('git checkout main && git commit --allow-empty -m x',
                                'git checkout -b feature/y && git commit --allow-empty -m x'),
     'revert on main': ('cd ../main && git revert --no-edit HEAD', 'cd ../feature && git revert --no-edit HEAD'),
+    'push by printf -v': ('printf -v b main; git push origin "$b"', 'printf -v b feature/x; git push origin "$b"'),
+    'first push of a new repo': ('git init -q -b dev ../n && cd ../n && git commit --allow-empty -m x && git push -f u HEAD',
+                                 'git init -q -b feature/y ../n && cd ../n && git commit --allow-empty -m x && git push -f u HEAD'),
     'cherry-pick on main': ('git switch main && git cherry-pick feature/x', 'git switch -c feature/y main && git cherry-pick feature/x'),
+}
+# These stand here once, without another spelling or a wrapper. The first one does something in zsh only.
+ONCE = {
+    'cut in quotes': ('b="feature/x main"; git push origin "${=b}"', 'b="feature/x feature/y"; git push origin "${=b}"'),
+    'program out of a redirected substitution': ('G=$(which git 2>&1); $G push origin main', 'G=$(which git 2>&1); $G push origin feature/x'),
+    'push by a function of eval': ("eval 'f() { git push origin \"$1\"; }'; f main", "eval 'f() { git push origin \"$1\"; }'; f feature/x"),
+    'push by a function of a file': ("cat 2>/dev/null >f.sh <<'E'\nf() { git push origin \"$1\"; }\nE\n. ./f.sh; f main",
+                                     "cat 2>/dev/null >f.sh <<'E'\nf() { git push origin \"$1\"; }\nE\n. ./f.sh; f feature/x"),
 }
 # What stands behind ssh. A merge or a pull there has to pass, because what is checked out here says nothing about the other machine.
 SSH = {
@@ -198,6 +209,7 @@ def commands() -> list[Command]:
         wrappers = [*AROUND, *CHANGED, 'exec', 'time', 'assign'] if name in ONLY_ZSH else WRAPPERS
         # Of the twin a fifth is enough.
         made += changes(name, text, wrappers) + changes(name + ', twin', twin, wrappers)[::5]
+    made += [Command(name + end, text) for name, both in ONCE.items() for end, text in zip(('', ', twin'), both)]
     return distinct(made + behind_ssh(SSH))
 
 

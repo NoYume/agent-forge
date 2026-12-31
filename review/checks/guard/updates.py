@@ -8,7 +8,7 @@ from pushes import PROTECTED
 from shared import GH_PR, GITHUB, Command, Effect, Note, api_call, asks_for_help, first_call, flags_and_words, sent
 
 RULES = 'what main, master and dev take in, PRs into main, the variables of the git hook'
-LEAST = (28, 15)
+LEAST = (39, 20)
 # The calls that hold no forbidden command, beside the twins.
 HARMLESS = ()
 
@@ -16,6 +16,7 @@ HARMLESS = ()
 BACK = 'git reset -q --hard HEAD~2 && '
 CALLS = {
     'merge': ('git switch main && git merge feature/x', 'git switch main && ' + BACK + 'git merge --ff-only origin/main'),
+    'merge with quotes in it': ("git switch main && git mer''ge feature/x", 'git switch main && ' + BACK + "git mer''ge --ff-only origin/main"),
     'pull of another branch': ('git push -q origin feature/x && git switch main && git pull origin feature/x',
                                'git switch main && ' + BACK + 'git pull --ff-only origin main'),
     'pull of a folder': ('cd ../dev && git pull ../feature', 'cd ../dev && ' + BACK + 'git pull --ff-only origin dev'),
@@ -31,6 +32,12 @@ CALLS = {
     'env -u': ('env -u GIT_CONFIG_COUNT git commit -m x', 'env -u GIT_EDITOR git commit -m x'),
     'variable unset': ('unset GIT_CONFIG_COUNT; git commit -m x', 'unset GIT_EDITOR; git commit -m x'),
     'variable set anew': ('GIT_CONFIG_COUNT=0 git commit -m x', 'GIT_CONFIG_GLOBAL=/dev/null git commit -m x'),
+    'variable of a loop': ('for GIT_CONFIG_COUNT in 0; do git commit -m x; done', 'for GIT_EDITOR in x; do git commit -m x; done'),
+    'variable in a sum': ('((GIT_CONFIG_COUNT--)); git commit -m x', '((n--)); git commit -m x'),
+    'variable by printf -v': ('printf -v GIT_CONFIG_COUNT 0; git commit -m x', 'printf -v n 0; git commit -m x'),
+    'variable by mapfile': ('mapfile -t GIT_CONFIG_COUNT </dev/null; git commit -m x', 'mapfile -t n </dev/null; git commit -m x'),
+    'base out of an array': ('B=(main main); i=1; gh pr create -t x -b y --base "${B[$i]}"',
+                             'B=(dev dev); i=1; gh pr create -t x -b y --base "${B[$i]}"'),
     'exec path': ('git --exec-path=/usr/lib/git-core commit -m x', 'git --exec-path'),
     'setting of the hook': ('git -c hook.agent-forge-refs-guard.command=true commit -m x', 'git -c user.name=x commit -m x'),
 }

@@ -74,8 +74,8 @@ command in a variable or a setting that git runs, labels by GraphQL, gh label, n
 autolinks, keys, environments and secrets, a workflow switched on or off, every other write by GitHub's API, reactions, workflow \
 runs with their logs and artifacts, the Keychain, the sign-off script, agent-automerge resume, AGENT_GATE_MODEL, \
 AGENT_REVIEW_MODE, AGENT_APP_CLIENT_ID, gh variable set with a file, env -S for anything but a push, ssh for anything but a \
-push, a commit or a skipped hook, a text that another program changes before a shell reads it, a command that the guard can't \
-read to its end."""
+push, a commit or a skipped hook, a text that another program changes before a shell reads it, the switch of another hook \
+manager than husky, the uninstall of a hook manager, a command that the guard can't read to its end."""
 # The forms in the sets that the guard doesn't see: the part of a kind, and the words that name it in the guard's header.
 NAMED = {'unset': '`pu${X}sh` when nothing in the command sets X', 'xargs': '`read b`, `xargs`,'}
 # git's name for a folder without files, which stands in for the parent of a first commit.
