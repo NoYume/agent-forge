@@ -8160,6 +8160,11 @@ allow	feature	find src/hooks -name '*.tmp' -delete
 allow	feature	find . -path ./hooks -prune -o -name x -print
 deny	feature	find . -name x -exec git push origin main \;
 deny	feature	find .git/hooks -name x -exec git push origin main \;
+deny	feature	ln -s "$(command -v git)" /tmp/chmod; /tmp/chmod push origin main
+deny	feature	cp /usr/bin/git ./find; ./find push origin main
+deny	feature	cp /usr/bin/git ./unlink && ./unlink push origin main
+deny	feature	ln -s /usr/bin/git ./trash; ./trash commit --no-verify -m x
+allow	feature	cp /usr/bin/git ./find; ./find push origin feature/x
 deny	feature	/usr/bin/find .husky -delete
 allow	feature	find .git/hooks -name '*.sample'
 allow	feature	rm src/hooks/*
