@@ -6700,6 +6700,20 @@ allow	main	cd "$W" && git merge --no-ff other
 allow	main	git -C "$bare" update-ref refs/heads/dev HEAD
 # A PR into main in a repo whose origin has a dev.
 deny	with_dev	gh pr create --base main --title x --body y
+deny	with_dev	B=(dev main); gh pr create --base "${B[$i]}" --title x --body y
+deny	with_dev	B=(dev main); gh pr new -B${B[1]} --title x --body y
+deny	with_dev	B=(dev master); gh pr edit 5 --base="${B[$i]}"
+deny	with_dev	read -ra B <<< "dev main"; gh pr create --base "${B[$i]}" --title x --body y
+deny	with_dev	B=(dev main); gh api repos/{owner}/{repo}/pulls -f head=feature -f base="${B[$i]}" -f title=x
+allow	with_dev	B=(dev main); gh pr edit 5 --base "${B[0]}"
+allow	with_dev	B=(dev next); gh pr create --base "${B[$i]}" --title "fix main" --body y
+allow	with_dev	B=(dev main); gh pr create --base "${B[$i]}" -R other/repo --title x --body y
+allow	with_dev	H=(feature main); gh pr create --base dev --head "${H[$i]}" --title x --body y
+deny	with_dev	B=(--base=main); gh pr create "${B[$i]}" --title x --body y
+deny	with_dev	B=(--base=main x); gh pr create "${B[0]}" --title x --body y
+deny	with_dev	B=(--base main); gh pr create "${B[$i]}" "${B[$j]}" --title x --body y
+allow	with_dev	B=(--base=dev --fill); gh pr create "${B[$i]}" "${B[$j]}"
+allow	with_dev	A=(one two); gh pr create --base dev --title "${A[$i]}" --body y
 deny	with_dev	gh pr create --base=main --fill
 deny	with_dev	gh pr create -B main -t x -b y
 deny	with_dev	gh pr create -Bmain --fill
