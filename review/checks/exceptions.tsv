@@ -14,6 +14,7 @@
 # check	script	text	reason	PR
 guard-texts	research/notes/lint-loop-guard-comparison.md	read b; git push	The header names `read b`, a word that only a run would tell.	#82
 guard-texts	research/notes/lint-loop-guard-comparison.md	git${IFS}commit	The header names a word with a variable that nothing in the command sets.	#82
+guard-texts	review/checks/guard/compare.py	while :; do case $1 in -u) shift 2 ;; -*) shift ;; *) exec "$@" ;; esac; done	false alarm: the stand-in for sudo in the container, which never ends without arguments. It calls no git.	#128
 guard-texts	review/git-guard.sh	for b (main dev)	This is the header's own example of zsh's short loops.	#82
 guard-texts	review/git-guard.sh	git ${X:-push}	This is the header's own example of a value for one program alone.	#82
 guard-texts	review/tests/cases.tsv	for b in $(git branch --merged main) feature/y; do git push origin --delete "$b"; done	The header names a word that only a run would tell, here what a substitution prints.	#82
