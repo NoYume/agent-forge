@@ -61,6 +61,8 @@ A thread is a finding that the review posted on a line of the PR. A Nit never ge
 | round | PRs merged into `dev` | with a review | threads | threads for each ten reviewed PRs | threads whose cause was in the table | gaps in the guard comparison |
 | --- | --- | --- | --- | --- | --- | --- |
 | 2026-12-27 | #1 to #111, 89 PRs | 80 | 245 | 30.6 | - | 55 |
-| 2026-12-30 | #113 to #126, 10 PRs | 10 | 28 | 28.0 | 24 | - |
+| 2026-12-30 | #113 to #126, 10 PRs | 10 | 28 | 28.0 | 24 | 66 |
 
 Up to #48 an older reviewer left 14 threads on 33 PRs. The one since #49 left 231 on 47, which is 49.1 for each ten. So 49.1 is the fairer number for a later round to be compared with.
+
+The gaps went from 55 to 66 because the sets of the guard comparison grew from 9,407 to 10,165 commands. The guard lets no more of them through than before: the older one at 0f0f4e29 lets the same 66 through.
