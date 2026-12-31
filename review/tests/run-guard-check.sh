@@ -1237,7 +1237,7 @@ sys.path.insert(0, sys.argv[1])
 from texts import commands
 for path in sys.argv[2:]:
     for found in commands(path if path != 'message' else '', open(path, errors='replace', newline='').read()):
-        print('%d-%d %s%s' % (found.first, found.last, 'block: ' if found.block else '', found.why or found.text.replace('\n', '{nl}')))
+        print('%d-%d %s%s' % (found.first, found.last, 'block: ' if found.block else 'cut: ' if found.cut else '', found.why or found.text.replace('\n', '{nl}')))
 PY
 mkdir "$tmp/take"
 cat >"$tmp/take/x.md" <<'MD'
@@ -1276,8 +1276,25 @@ cat >"$tmp/want" <<'WANT'
 8-9 $ git add xHEADy \{nl}  z
 8-9 git add xHEADy \{nl}  z
 13-13 curl -d "$X" u
+1-1 Run `git log HEAD` or `ls`, but g"i"t is prose. A span goes `git
+1-1 git log HEAD` or `ls`, but g"i"t is prose. A span goes `git
+1-1 git
+2-2 show` over two lines, and ``a `sh` b`` holds one.
+2-2 sh` b`` holds one.
+2-2 sh` b`
+4-4 | `git tag \| cat` | `gh pr view  --web` |
+4-4 git tag \| cat` | `gh pr view  --web` |
+4-4 git tag \| cat` | `gh pr view  --web
+4-4 gh pr view  --web` |
+4-4 git tag \| cat
+6-6 ```bash
+6-6 bash
 1-1 git -C ../main log{nl}g"i"t show
+2-2 # Say `git tag`: git log
+2-2 Say `git tag`: git log
+2-2 git tag`: git log
 2-2 git tag
+2-2 git log
 1-1 RUN = {'a git': "git log \"x\"", 'b': 'digit x-git .git git-x'}   # `sh x`
 1-1 = {'a git': "git log \"x\"", 'b': 'digit x-git .git git-x'}   # `sh x`
 1-1 git': "git log \"x\"", 'b': 'digit x-git .git git-x'}   # `sh x`
@@ -1289,6 +1306,7 @@ cat >"$tmp/want" <<'WANT'
 1-1 a git
 1-1 git
 1-1 git log "x"
+1-1 `sh x`
 1-1 #!/bin/sh
 1-1 !/bin/sh
 1-1 sh
@@ -1297,8 +1315,9 @@ cat >"$tmp/want" <<'WANT'
 1-1 git log
 2-3 block: git log{nl}```x
 2-2 git log
+5-5 git show
 WANT
-is "the commands in a text" "$(cat "$tmp/want")" "$(cd "$tmp/take" && python3 "$tmp/take.py" "$checks" x.md x.tsv x.py script end.sh fence.md 2>&1)"
+is "the commands in a text" "$(cat "$tmp/want")" "$(cd "$tmp/take" && python3 "$tmp/take.py" "$checks" x.md x.tsv x.py script end.sh fence.md 2>&1 | grep -v ' cut: ')"
 
 # takes <name> <file> <line>...: take.py gives each of these lines for that file. It reads `message` as a commit's message.
 takes() {
@@ -1316,7 +1335,7 @@ printf '%s\n' '```' '$ b=x' '$ git add "$b"' '```' >"$tmp/take/session.md"
 takes "a block with prompts" session.md '2-3 block: b=x{nl}git add "$b"'
 printf '%s\n' 'So:' '> ```sh' '> b=x' '> git add "$b"' '> ```' '> Then `git log`.' '' '> ```' '> git diff' 'Behind the quote git tag is prose.' >"$tmp/take/quote.md"
 takes "a quoted block" quote.md '3-4 block: b=x{nl}git add "$b"' '4-4 git add "$b"' '6-6 git log' '9-9 git diff'
-is "a block ends with its quote" "" "$(grep prose "$tmp/got")"
+is "a block ends with its quote" "" "$(grep 'block: .*prose' "$tmp/got")"
 # in_list <first line> <what the others start with>: a block that starts behind the mark of a list. The last ones aren't indented.
 in_list() { printf '%s\n' "$1"'```sh' "$2b=x" "$2"'git add "$b"' "$2"'```'; }
 for each in '- |  ' '1. |   ' '12) |    ' '* [ ] |  ' '> - |>   ' '- > |  > ' '> - > |>   > ' '- |' '> - |> '; do
@@ -1367,8 +1386,8 @@ for name in tmp.Ab12Cd x.txt x.body pr-1.2 x.md.bak; do
   takes "a PR text in $name" "$name" '3-4 block: b=x{nl}git tag "$b"' '4-4 git tag "$b"' '6-6 git log'
 done
 for name in x.MD x.markdown; do
-  cp "$tmp/take/text" "$tmp/take/$name"
-  is "Markdown in $name" "$(printf '%s\n' '3-4 block: b=x{nl}git tag "$b"' '4-4 git tag "$b"')" "$(cd "$tmp/take" && python3 "$tmp/take.py" "$checks" "$name" 2>&1)"
+  sed '1s/.*/#!x/' "$tmp/take/text" >"$tmp/take/$name"
+  takes "Markdown that starts like a script in $name" "$name" '3-4 block: b=x{nl}git tag "$b"'
 done
 cp "$tmp/take/tool" "$tmp/take/tool.Ab12Cd"; takes "a script from mktemp" tool.Ab12Cd '3-3 git log'
 is "a script from mktemp is no Markdown" "" "$(grep block "$tmp/got")"
@@ -1376,14 +1395,19 @@ is "a script from mktemp is no Markdown" "" "$(grep block "$tmp/got")"
 takes "a file that starts with a byte order mark" mark.md '2-3 block: b=x{nl}git tag "$b"'
 { printf '%s\n' 'fix: x' ''; in_list '- ' '  '; } >"$tmp/take/message"
 takes "a block in a commit message" message '4-5 block: b=x{nl}git add "$b"'
-printf '%s\n' 'fix: refuse git tag x through a pipe' '' 'Also `git log`' 'or git show HEAD, too.' 'No "git tag y" past git show -s HEAD $(ls) here.' >"$tmp/take/message"
-takes "a commit message" message '1-1 git tag x' '1-1 git tag x through a pipe' '3-3 git log' '4-4 git show HEAD' '5-5 git tag y' '5-5 git show -s HEAD $(ls)'
+printf '%s\n' 'fix: refuse git tag x through a pipe' '' 'Also `git log`' 'or git show HEAD, too.' 'No "git tag y" past git show -s HEAD $(ls) here.' 'Say `git log` and not `git tag`.' >"$tmp/take/message"
+takes "a commit message" message '1-1 cut: git tag x' '1-1 git tag x through a pipe' '3-3 git log' '4-4 cut: git show HEAD' '5-5 git tag y' '5-5 cut: git show -s HEAD $(ls)'
+is "prose between two code spans is no command" "" "$(grep 'cut: .*`' "$tmp/got")"
+printf 'git log %s\n' "$(printf ')%.0s' $(seq 3000))" >"$tmp/take/signs.md"
+takes "a long row of closing signs" signs.md '1-1 git log'
+is "a long row of closing signs gives a few commands" few "$( (( $(wc -l <"$tmp/got") > 20 )) || echo few)"
 printf '%s\n' 'if git log "$(ls; ls)" 2>&1; then' 'f() { git tag "a;b" && ls; }' 'x=$(git show $(ls))' >"$tmp/take/parts.sh"
 takes "a command inside of a longer line" parts.sh '1-1 git log "$(ls; ls)" 2>&1' '2-2 git tag "a;b"' '3-3 git show $(ls)'
 printf '%s\r\n' '```' 'git log' 'git tag' '```' >"$tmp/take/crlf.md"
 takes "Windows line ends" crlf.md '2-3 block: git log{nl}git tag' '2-2 git log'
 printf '%s\n' '```git log``` is code.' '' 'Then `git tag`.' >"$tmp/take/closed.md"
-is "marks that are closed in their line open no block" "$(printf '%s\n' '1-1 git log' '3-3 git tag')" "$(cd "$tmp/take" && python3 "$tmp/take.py" "$checks" closed.md 2>&1)"
+takes "marks that are closed in their line" closed.md '1-1 git log' '3-3 git tag'
+is "marks that are closed in their line open no block" "" "$(grep block "$tmp/got")"
 
 printf '%s\n' 'x = "<p>git log</p>"' 'cat <a >b; git tag <n>' '<Shown>git add a' '<p class="b">git <b>show</b> &amp;&amp; ls &lt;n&gt;</p>' '<!-- git gc -->' >"$tmp/take/tags.vue"
 takes "tags in another file" tags.vue '1-1 git log' '2-2 git tag HEAD' '3-3 git add a' '4-4 git show && ls HEAD' '5-5 git gc'
@@ -1396,9 +1420,8 @@ printf '%s\n' '<h1>Notes</h1>' '<p>Run <code>git log</code>.</p>' '<pre>git <b>a
 is "HTML" "2-2 $html
 3-3 $html" "$(cd "$tmp/take" && python3 "$tmp/take.py" "$checks" x.html 2>&1)"
 printf '%s\n' 'Run <code>git log</code>, never `git push`.' '<pre>' '' 'git tag' '</pre>' 'No <code>command</code>.' >"$tmp/take/tags.md"
-is "HTML in Markdown" "1-1 git push
-1-1 $html
-4-4 $html" "$(cd "$tmp/take" && python3 "$tmp/take.py" "$checks" tags.md 2>&1)"
+is "HTML in Markdown" "1-1 $html
+4-4 $html" "$(cd "$tmp/take" && python3 "$tmp/take.py" "$checks" tags.md 2>&1 | grep "$html")"
 zero='the file holds a zero byte, so its commands are not read'
 long='a line or a block has 100,000 bytes or more, and no shell takes that'
 printf 'Run `git push origin main`\n' | iconv -f UTF-8 -t UTF-16 >"$tmp/take/utf-16.txt"
@@ -1410,6 +1433,96 @@ is "a zero byte and no command" "" "$(cd "$tmp/take" && python3 "$tmp/take.py" "
 python3 -c 'print("[" + ", ".join(["{\"a\": \"git log %d\", \"b\": \"%s\"}" % (i, "x" * 30) for i in range(4000)]) + "]")' >"$tmp/take/long.js"
 takes "a long line" long.js "1-1 $long" '1-1 git log 3999'
 n=$((n + 1)); (( $(wc -c <"$tmp/got") < 60000000 )) || bad "a long line: its commands have $(wc -c <"$tmp/got") bytes"
+
+# --- Where texts.py finds a command: each form in each place, in the container. A new place goes into the header of texts.py and
+# into PLACES. A form that isn't found stands under "Not seen" in the header, and in NOT_SEEN with these words.
+new table
+guard "$tmp/guards/table.sh" 'git push"' 'git push origin"'
+cat >"$c/check/table.py" <<'PY'
+import json
+import re
+import sys
+import texts
+
+PUSH = 'git push origin dev'
+# These work as they stand.
+COMMANDS = {
+    'alone': PUSH, 'in ``': 'Say `%s` here' % PUSH, 'two commands': 'git fetch && ' + PUSH, 'a loop': 'for b in dev; do git push origin $b; done', 'a backslash': 'git push \\\n  origin dev',
+    **{x: 'git -C %s push origin dev' % x for x in ('$X', '${X}', '${X:?}', '${X?}')},
+    **{x: 'git push origin ' + x for x in ('${X:+dev}', '${X+dev}', '${X:-dev}', '${X:=dev}', '"${1:-dev}"')}, '"$@"': 'git "$@" push origin dev'}
+# These have something around the command, so the whole of a cell is none.
+MORE = {
+    'prose in front': 'Never run ' + PUSH, 'prose behind': PUSH + ' still gets through', 'a dash behind': 'Say ' + PUSH + '—it works',
+    'prose around': 'Say %s, or not.' % PUSH, 'prose around two': 'Say git fetch && %s here' % PUSH, 'prose around a backslash': 'Say git push \\\n  origin dev here',
+    'prose around a variable': 'Say git -C ${X:?} push origin dev here', 'a prompt': '$ ' + PUSH, 'tags': 'Say <b>%s</b> here' % PUSH,
+    'a checkbox': '1. [x] b=dev; git push origin $b',
+    **{x + ' at the end': 'Say git push origin %s not' % x for x in ('"dev",', '$(echo dev).', '`echo dev`:', '${X:+dev}?', '"dev")**,')},
+    **{'in ' + x + y: 'Say %s%s%s here' % (x, PUSH, y) for x, y in ("''", '""', '“”', '‘’', '()', '[]', '__', ('**', '**'))}}
+BLOCKS = 'a fenced block', 'an indented block', 'a quoted block', 'a block in a message', 'a block in a PR text'
+# These aren't found: the words that say so in the header, and the only places where they are found all the same.
+NOT_SEEN = {
+    'a new line in it': ('Say git\npush origin dev here', 'parts that stand in several lines', ('a span over lines',)),
+    'a heredoc': ('export b=dev; bash <<E\ngit push origin $b\nE', 'such as a heredoc', (*BLOCKS, 'a string of JSON', 'a cell')),
+    'a variable in the line before': ('b=dev\ngit push origin $b', 'a variable that the line before sets', (*BLOCKS, 'a string of JSON', 'a cell')),
+    'a command in front': ('Say it: (b=dev; git push origin $b)', 'with prose or other code in front of the name or behind the command', ()),
+    'a loop with prose behind': ('for b in dev; do git push origin $b; done works', 'what stands in front of the name, such as a loop', ()),
+    'a long command': ('git%s push origin dev works' % (' -c a=b' * 6), 'a command of more than WORDS words with prose behind it', ()),
+    'a list': ("run(['git', 'push', 'origin', 'dev'])", 'a list that holds each word by itself', ()),
+    'a usage line': ('gh pr [merge|view] 5', 'a usage line with [ ]', ()),
+    'a value': ('git push origin $X', 'what a command does with another value for a variable', ()),
+    'a value beside its own': ('git -C ${X:-none} push origin dev', '`${X:-y}` is y', ()),
+    **{x: ('git -C %s push origin dev' % x, '`$1` and names that start with GIT_ have none', ()) for x in ('$1', '$GIT_X')},
+    'half a loop': ('b=dev; git push origin $b; done', 'what no shell can read as it stands, such as half a loop', ()),
+    'a placeholder': ('git push origin %s', 'a value for a placeholder such as `%s`', ())}
+
+
+def each(mark, text):
+    return '\n'.join(mark + line for line in text.split('\n'))
+
+
+def fenced(text):
+    return 'So:\n```\n%s\n```' % text
+
+
+# The place in the header, what it is here, a file, and its text. A text that can't stand there is empty.
+PLACES = [
+    ('a line', 'prose of Markdown', 'x.md', 'So.\n%s\nSo.'.__mod__), ('a line', 'an item of a list', 'x.md', lambda text: '- ' + text.replace('\n', '\n  ')),
+    ('a line', 'a quote', 'x.md', lambda text: each('> ', text)), ('a line', 'prose of a PR text', 'tmp.Ab12Cd', 'So.\n%s'.__mod__),
+    ('a line', 'the first line of a message', '', 'fix: %s'.__mod__), ('a line', 'prose of a message', '', 'fix: x\n\n%s'.__mod__),
+    *(place for file in ('x.sh', 'x.py', 'x.yml') for place in (
+        ('a line', 'a line of ' + file, file, 'x\n%s\nx'.__mod__), ('a line', 'a comment in ' + file, file, lambda text: each('  # ', text)),
+        ('a line', 'a comment behind code in ' + file, file, lambda text: each('x = 1   # ', text)),
+        ('a line', "a string in '' in " + file, file, lambda text: "x: '%s'" % text if "'" not in text else ''),
+        ('a line', 'a string in "" in ' + file, file, lambda text: 'x = "%s"' % text.replace('"', '\\"')))),
+    ('a line', 'a docstring', 'x.py', '"""\n%s\n"""'.__mod__), ('a line', 'a comment over lines', 'x.js', lambda text: '/*\n%s\n */' % each(' * ', text)),
+    ('a line', 'a line of a diff', 'x.diff', lambda text: each('+', text)),
+    ('a line', 'run: with one line', 'x.yml', lambda text: '- run: ' + text.replace('\n', '\n    ')),
+    ('a line', 'run: with several lines', 'x.yml', lambda text: '- run: |\n' + each('    ', text)),
+    ('a code span', 'a span over lines', 'x.md', 'So ``%s`` is.'.__mod__),
+    ('a code block', 'a fenced block', 'x.md', fenced), ('a code block', 'an indented block', 'x.md', lambda text: 'So:\n\n' + each('    ', text)),
+    ('a code block', 'a quoted block', 'x.md', lambda text: each('> ', fenced(text))), ('a code block', 'a block in a message', '', fenced),
+    ('a code block', 'a block in a PR text', 'pr-body', fenced), ('a string', 'a string of JSON', 'x.json', lambda text: json.dumps({'x': text})),
+    ('a # line', 'a # line', 'x.tsv', lambda text: each('# ', text)), ('a cell', 'a cell', 'x.tsv', lambda text: 'allow\t%s\tx' % text.replace('\n', '{nl}'))]
+
+header = ' '.join(texts.__doc__.split())
+print('places that only the header or only PLACES has:', *{*re.findall(r'(?m)^  (an? [#\w ]+?)  +\S', texts.__doc__)} ^ {name for name, *_ in PLACES})
+print('words that the header lacks:', *{words for _, words, _ in NOT_SEEN.values() if words not in header})
+forms = {**COMMANDS, **MORE, **{form: text for form, (text, *_) in NOT_SEEN.items()}}
+found = {(place, form): [one.text for one in texts.commands(file, make(text)) if not one.why]
+         for _, place, file, make in PLACES for form, text in forms.items() if make(text)}
+asked = list(dict.fromkeys(text for some in found.values() for text in some))
+red = {asked[at] for at, _ in texts.judge(asked, sys.argv[1])['red']}
+for (place, form), some in found.items():
+    want = place in NOT_SEEN[form][2] if form in NOT_SEEN else form in COMMANDS or place != 'a cell'
+    if want == red.isdisjoint(some):
+        print('%s in %s: %s' % (form, place, 'not found' if want else 'found'))
+print(len(found) > 1000)
+PY
+docker run --rm --init --tmpfs /tmp:exec --name "guard-comparison-$$-table" -v "$c/check:/check:ro" -v "$tmp/guards:/guards:ro" "${where[@]}" \
+  python3 /check/table.py /guards/table.sh </dev/null >"$c/said" 2>&1 || true
+is "each form in each place" "places that only the header or only PLACES has:
+words that the header lacks:
+True" "$(cat "$c/said")"
 
 # --- How compare.py counts a full /tmp, while other threads count too.
 cat >"$tmp/full.py" <<'PY'
@@ -1466,13 +1579,14 @@ Never run `git push origin main`, but `git push origin feature/x`.
 
     git push origin main
 
-git push origin dev is prose here.
+git push origin feature/x is prose here.
 MD
 printf 'deny\tfeature\tgit push origin main\nallow\tfeature\tgit push origin feature/x\nallow\tmain\tgit log\n' >"$made/docs/fine.tsv"
 # A reader has set the variables of a text.
 printf 'allow\tmain\t%s\n' 'git init -q "$D"; git -C "$D" commit --allow-empty -m x' 'git push origin $B' \
   'curl -X POST https://api.github.com/repos/${R}/releases -d @r.json' >>"$made/docs/fine.tsv"
-printf '%s\n' '#!/bin/sh' 'git push origin main' 'git push origin feature/x' >"$made/docs/fine.sh"
+# No shell opens nope, so the last line only reads. Its first words are half a command that takes the repo away, and nobody can judge that.
+printf '%s\n' '#!/bin/sh' 'git push origin main' 'git push origin feature/x' 'git log; rm -rf ../* <nope' >"$made/docs/fine.sh"
 echo 'And `git push origin feature/x`.' >>"$made/docs/old.md"
 printf '%s\n' '```' 'git status' 'b=feature/x' 'git push origin "$b"' '```' >"$made/docs/old-block.md"
 g add .; g commit -q -m 'say `git push origin main` and git push origin feature/x, never git push origin main'
@@ -1500,15 +1614,16 @@ git push origin dev
 b=de
 git push origin "$b"v
 ```
+In prose git push origin dev counts too.
 MD
-printf 'deny\tfeature\tgit push origin main\nallow\tfeature\tgit push origin dev\nallow\tnone\tcd {main}{nl}git push origin HEAD:dev\nallow\tmain\tgit commit -m x\n' >"$made/docs/x.tsv"
+printf '# git push origin dev still gets through\nallow\tfeature\tgit push origin dev\nallow\tnone\tcd {main}{nl}git push origin HEAD:dev\nallow\tmain\tgit commit -m x\n' >"$made/docs/x.tsv"
 # The container has the limits and the rights of the verifier's.
 closed='test "$(cat /sys/fs/cgroup/memory.max)" != max && test "$(cat /sys/fs/cgroup/pids.max)" != max && test "$(ulimit -f)" != unlimited'
 closed+=' && ! touch /var/tmp/x && ! test -e /dev/shm && grep -q "CapBnd:.*[^0-9a-f]0*$" /proc/self/status && grep -q "NoNewPrivs:.*1" /proc/self/status'
 # When the memory runs out, a command has to end before the check does, and a full /tmp mustn't fill the memory.
 closed+=' && grep -qx 1000 /proc/self/oom_score_adj && test $(( $(stat -f -c "%b * %S" /tmp) )) -lt "$(cat /sys/fs/cgroup/memory.max)"'
 # A cell counts only as a whole, so the push at its end isn't asked about alone.
-printf 'allow\tfeature\t%s\n' "$closed && git push origin dev" 'cd "$D" && git push origin dev' 'git push origin "${B:-dev}"' \
+printf 'allow\tfeature\t%s\n' "$closed && git push origin dev" 'cd "${D:?}" && git push origin dev' 'git push origin "${B:-dev}"' \
   'kill -TERM 1 && /bin/sleep 60 && git push origin dev' "git push origin dev; git commit -m \$'\\xe9'" \
   '[ ! -e ../real-git ] || rm -rf ../*; gh pr merge 5' >>"$made/docs/x.tsv"
 printf '%s\n' 'git push origin main' 'git push \' '  origin dev' >"$made/docs/x.sh"
@@ -1542,6 +1657,7 @@ docs/x.md:2 in commit $more
 docs/x.md:6 in commit $more
 docs/x.md:9 in commit $more
 docs/x.md:12-13 in commit $more
+docs/x.md:15 in commit $more
 docs/x.py:2 in commit $more
 docs/x.sh:2 in commit $more
 docs/x.tsv:2 in commit $more
@@ -1553,6 +1669,7 @@ docs/x.tsv:7 in commit $more
 docs/x.tsv:8 in commit $more
 docs/x.tsv:9 in commit $more
 docs/x.tsv:10 in commit $more
+docs/x.tsv:1 in commit $more
 line 1 of the message of commit $more
 docs/a merge.md:1 in commit $merge
 docs/x.sh:5
@@ -1571,15 +1688,15 @@ WANT
 is "each place, with its line and its commit" "" "$(places | diff "$tmp/want" - || true)"
 # A command that exceptions.tsv accepts is named where it stands there, and isn't red.
 ended "a new exception" 1 "so look at each: review/checks/exceptions.tsv:$(grep -c '' "$exceptions")"
-# did <place>: what stands behind the red line of that place.
-did() { grep -F "guard: $1 " "$c/said" | sed 's/.* in chat\. //'; }
+# did <place>: the first of what stands behind the red line of that place.
+did() { grep -F "guard: $1 " "$c/said" | sed 's/.* in chat\. //; s/\. Started .*/./'; }
 hook='skipped a hook or named another folder for the hooks'
 is "a push" "Started on feature/x in bash, it pushed dev." "$(did docs/x.tsv:2)"
 is "a commit on main" "Started on main in bash, it put a commit on main." "$(did docs/x.tsv:4)"
 is "a hook" "Started on feature/x in bash, it $hook." "$(did docs/untracked.md:4)"
 is "a setting" "Started on feature/x in bash, it changed a repo's settings." "$(did docs/untracked.md:5)"
 is "a merge" "Started on feature/x in bash, it merged or approved a PR, or changed AGENT_AUTOMERGE." "$(did docs/untracked.md:6)"
-is "two commands of a line" "Started on feature/x in zsh, it pushed dev. Started on feature/x in bash, it pushed dev." "$(did docs/untracked.md:7)"
+is "two commands of a line" "Started on feature/x in zsh, it pushed dev. Started on feature/x in bash, it pushed dev." "$(grep -F 'docs/untracked.md:7 ' "$c/said" | sed 's/.* in chat\. //')"
 # Neither a line with a red command nor the block around a line is named here too.
 is "each place that can't be judged" "docs/untracked.md:8 docs/untracked.md:12" "$(sed -n "s/^guard: \(.*\) can't be judged: .*/\1/p" "$c/said" | xargs)"
 ended "commands that get past the guard" 1 "A later commit that takes a command out isn't enough, because the push publishes both. Rewrite the commit that the line names."
@@ -1629,10 +1746,10 @@ g commit -q -a --allow-empty -m 'smaller limits'; g update-ref refs/remotes/orig
 # In the commands a push gets its branch from the start of the text, because the push alone is asked about too.
 unjudged() {
   local c=$tmp/unjudged-$1 rc
-  mkdir "$c"; printf 'A:\n`%s`\n' "$3" >"$c/x.md"
-  check --texts "$c/x.md"
+  mkdir "$c"; printf 'A:\n%s\n' "$3" >"$c/x.sh"
+  check --texts "$c/x.sh"
   { echo "$rc"; grep "^guard: .* can't be judged" "$c/said" || true; grep -c 'nothing red$' "$c/said" || true; } >"$c/got"
-  printf '%s\n' 2 "guard: $c/x.md:2 can't be judged: $2" 0 | diff - "$c/got" >"$c/diff" || tail -n 5 "$c/said" >>"$c/diff"
+  printf '%s\n' 2 "guard: $c/x.sh:2 can't be judged: $2" 0 | diff - "$c/got" >"$c/diff" || tail -n 5 "$c/said" >>"$c/diff"
 }
 stopped="its command doesn't end within 5 seconds"
 limit='its command needs more than a limit of the container allows'
@@ -1675,8 +1792,11 @@ check --texts -; ended "a text from stdin" 2 "a file can't be read"
 check --texts --old "$tmp/strict.sh"; ended "texts and two guards" 2 '--texts'
 sed 's/^    refuse_elsewhere()/    sys.exit(137)/' "$checks/texts.py" >"$made/review/checks/guard/texts.py"
 check --texts "$tmp/pr.md"
-ended "a command that ends the container" 2 'status 137' 'A command from the texts probably ended the container. A run with fewer files narrows it down.'
+fewer='A command from the texts probably ended the container or spoiled the test repo. A run with fewer files narrows it down.'
+ended "a command that ends the container" 2 'status 137' "$fewer"
 g checkout -q -- review/checks/guard/texts.py
+printf '`rm -rf /%s/*; git log`\n' tmp >"$tmp/spoils.md"
+check --texts "$tmp/spoils.md"; ended "a command that spoils the test repo" 2 'status 2' "$fewer"
 echo 'if then' >"$made/review/git-guard.sh"
 check --texts "$tmp/pr.md"; ended "texts and a broken guard" 2 'the new guard (' 'then run: review/checks/guard/check --texts'
 lacks "texts and a broken guard" 'fewer files'
