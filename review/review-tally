@@ -31,8 +31,8 @@
 # the gate's app wrote, read through agent-gate/checks. GitHub deletes a check after 90 days, so a
 # PR that is not in the saved table by then can no longer be listed: run this at least every 60 days.
 # A PR that can't be read stops no other PR. stderr and a line under the tables name it with the reason, and
-# it gets no row, so the next run tries it again. When not one new PR can be read, the run ends with an error
-# and writes nothing. A PR without a record doesn't count as read. One with more than 250 commits or 100
+# it gets no row, so the next run tries it again. When new PRs can't be read and not one can, the run ends with
+# an error and writes nothing. A PR without a record counts as neither. One with more than 250 commits or 100
 # force-pushes can't be read at all.
 # Never redirect the output onto the saved table. The shell would empty it before it is read.
 # Leave the "yours" column for the owner: "agree", or what he would have answered.
