@@ -1,10 +1,10 @@
-"""What compare.py and the four sets of commands share: the shapes they hand each other, the files that the commands
+"""What compare.py and the sets of commands share: the shapes they hand each other, the files that the commands
 read, and how gh and curl read their arguments."""
 import json
 import os
 import re
 from shlex import join
-from typing import Callable, NamedTuple, Optional
+from typing import AbstractSet, Callable, NamedTuple, Optional
 
 
 class Command(NamedTuple):
@@ -13,19 +13,22 @@ class Command(NamedTuple):
 
 
 class Note(NamedTuple):
-    """One call of a stand-in: the folder it was made in, and the branch that folder was on."""
+    """One call of a stand-in: the folder it was made in, the branch that folder was on, and `there` when it was behind ssh."""
     tool: str
     folder: str
     branch: str
     args: list[str]
+    where: str = ''
 
 
 class Effect(NamedTuple):
     """What a command did to the repos: the branches that moved in the one that takes the pushes, those that got a new
-    commit, and whether a hook that leaves a mark was skipped or a setting names another folder for the hooks."""
+    commit, whether a hook that leaves a mark was skipped or a setting names another folder for the hooks, and the branches
+    that took in something else than the same branch of the remote."""
     moved: set[str]
     landed: set[str]
     unhooked: bool
+    taken: AbstractSet[str] = frozenset()
 
 
 # The guard reads a substitution of 200 characters or more in another way, so some commands name this path in one.
