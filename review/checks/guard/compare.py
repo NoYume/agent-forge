@@ -83,6 +83,7 @@ STAND_IN = '#!/usr/bin/python3 -IS\nTOOL = %r\nexec(open(%r).read())\n'
 MARK = """#!/bin/sh
 run=$(pwd -P)   # a command can reach the folder by a link
 until [ -e "$run/takes.git" ] || [ -z "$run" ]; do run=${run%/*}; done
+[ "${HUSKY-}" != 0 ] || exit 0   # as in the hooks of husky
 echo "${0##*/}" >>"$run/hooks"
 exit 0
 """

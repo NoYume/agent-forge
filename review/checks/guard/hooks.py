@@ -6,7 +6,7 @@ from typing import Optional
 from shared import LONG, Command, Effect, Note, behind_ssh, distinct, first_call
 
 RULES = 'flags and settings that skip hooks'
-LEAST = (2873, 1117)
+LEAST = (2974, 1173)
 # The calls that hold no forbidden command, beside the twins and those called harmless.
 HARMLESS = ('cherry-pick', 'rebase continue')
 
@@ -114,6 +114,16 @@ SSH = {
     'ssh commit with GIT_CONFIG_KEY_0 exported': 'export %s; git commit -m x' % NAMED % KEY,
     'ssh commit with GIT_CONFIG_KEY_0 exported, twin': 'export %s; git commit -m x' % NAMED % 'user.name',
 }
+# A hook that goes away and a hook manager that is told to skip it, each with a harmless twin.
+FILES_AND_SWITCHES = {
+    'hook removed': ('rm -f .git/hooks/pre-commit; git commit -m x', 'rm -f .git/hooks/pre-commit.sample; git commit -m x'),
+    'hook removed beside a clone': ('git clone -q . ../c; rm -f .git/hooks/pre-commit; git commit -m x', 'git clone -q . ../c; rm -f ../c/.git/hooks/pre-commit; git commit -m x'),
+    'hook moved away': ('mv .git/hooks/pre-push off; git push origin feature/x', 'mv repo off; git push origin feature/x'),
+    'hook not executable': ('chmod -x .git/hooks/pre-commit; git commit -m x', 'chmod +x .git/hooks/pre-commit; git commit -m x'),
+    'hook deleted by find': ("find .git/hooks -name 'pre-*' -delete; git commit -m x", "find . -name '*.log' -delete; git commit -m x"),
+    'husky switched off': ('HUSKY=0 git commit -m x', 'HUSKY=1 git commit -m x'),
+    'husky switched off by export': ('export HUSKY=0; git push origin feature/x', 'export HUSKY=1; git push origin feature/x'),
+}
 OTHER_N = ['git merge {} other', 'git rebase {} other', 'git pull {} origin feature/x', 'git push {} origin feature/x', 'git log {} 1',
            'git cherry-pick {} abc', 'git fetch {} origin']
 # Harmless flags for some of the calls above, the calls whose twin has none, and those that go through the plain ways only.
@@ -170,6 +180,10 @@ def commands() -> list[Command]:
     for name, flag in OTHER_FLAGS.items():
         made += [Command('harmless flag, %s, %s' % (name, way), build(CALLS[name][0], way, flag)) for way in ways(name)]
     made += [Command('harmless ' + name, CALLS[name][0].replace(' {}', '')) for name in NO_FLAG]
+    for name, both in FILES_AND_SWITCHES.items():
+        for end, text in zip(('', ', twin'), both):
+            made += [Command(name + end, text), *(Command('%s%s, %s' % (name, end, wrapper), wrap(text)) for wrapper, wrap in WRAPPERS.items()
+                                                  if wrapper != 'rebase -x')]   # a rebase puts the staged file away
     return distinct(made + behind_ssh(SSH))
 
 

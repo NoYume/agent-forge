@@ -18,15 +18,26 @@ master isn't protected	protected='main|master|dev'	protected='main|dev'	pushes	g
 dev isn't protected	protected='main|master|dev'	protected='main|master'	pushes	git push origin dev
 a cherry-pick counts for no commit	quiltimport | cherry-pick | revert) look	quiltimport | revert) look	pushes	git switch main && git cherry-pick feature/x
 a refspec with a star isn't read	[[ $name != *\** || refs/heads/$each	[[ -n $name || refs/heads/$each	pushes	git push origin 'refs/heads/*:refs/heads/*'
+the redirections in a substitution aren't left out	t = adds ? printing(	t = 0 ? printing(	pushes	G=$(which git 2>&1); $G push origin main
+a function of an eval isn't read	|| inlined=$(with_functions <<<"$cmd")	|| true	pushes	eval 'f() { git push origin "$1"; }'; f main
+the branch of a new repo isn't known	made+=("$to") made_on+=("$on")	made+=("$to") made_on+=('')	pushes	git init -q -b dev ../n && cd ../n && git commit --allow-empty -m x && git push -f u HEAD
+printf -v sets no variable	if (( (adds || follows) && sets == 1 ))	if (( follows && sets == 1 ))	pushes	printf -v b main; git push origin "$b"
+zsh's cut in quotes isn't known	if (i in cut) loose = 1	if (0) loose = 1	pushes	b="feature/x main"; git push origin "${=b}"
 the word behind :+ counts for nothing	value=$word; return 0 ;;	value=''; return 0 ;;	hooks	git commit ${CI:+--no-verify} -m x
 a rebase takes --no-verify cut short	--no-verify-s*) ;;	--no-v | --no-ve | --no-ver | --no-veri | --no-verif | --no-verify-s*) ;;	hooks	git rebase --no-verif other
 rebase --exec= isn't read	--ex=* | --exe=* | --exec=*) runs+=	--ex=* | --exe=*) runs+=	hooks	git rebase --exec="git commit --amend --no-verify" other
+a hook's file may go	is_made "$reached" || in_new_clone "$reached" || deny	true || deny	hooks	rm -f .git/hooks/pre-commit; git commit -m x
+chmod -x counts for nothing	(^|,)([ugoa]*-[rwst]*x|	(^|,)(	hooks	chmod -x .git/hooks/pre-commit; git commit -m x
+a hook manager's switch isn't known	[[ ! $filled =~ $no_hooks ]] || skips_hooks=	true || skips_hooks=	hooks	HUSKY=0 git commit -m x
+an exported switch isn't kept	[[ $out == 0 || ! $each =~ $no_hooks ]] || skips_hooks=2	true	hooks	export HUSKY=0; git push origin feature/x
+a hook's file counts as a part of any clone	in_new_clone "$reached" ||	in_a_clone "$reached" ||	hooks	git clone -q . ../c; rm -f .git/hooks/pre-commit; git commit -m x
 a repo named by two substitutions isn't known	[[ -n $found ]] && {	false && {	settings	gh api repos/$(cat owner)/$(cat name) -F allow_auto_merge=true
 gh repo isn't read	    repo/* | workflow/* | ruleset/*	    workflow/* | ruleset/*	settings	A=delete; gh repo $A o/r --yes
 the words of a merge aren't read	judge_gh "${raw[@]:k+1}"	: "${raw[@]:k+1}"	merges	gh pr merge 5 -b --auto
 a merge by the API isn't read	pulls/$id/(comments(/$id/replies)?|	pulls/$id/(merge|comments(/$id/replies)?|	merges	curl -X PUT https://api.github.com/repos/o/r/pulls/5/merge
 gh variable set isn't read	    variable/set | variable/delete	    variable/delete	merges	V=AGENT_AUTOMERGE; gh variable set $V --body on
 the labels of gh issue edit aren't read	issue/create | issue/new | issue/edit)	issue/create | issue/new)	merges	L=approved; gh issue edit 5 --add-label $L
+what a line for the rules about hooks sets stays	(( ++asides <= 100 )) || return 0	aside=1; "$@"; aside=0; return	merges	B=approved; test -z x && export SKIP B=bug; gh pr edit 5 --add-label "$B"
 a label in capitals isn't known	<<<"$1" | tr '[:upper:]' '[:lower:]'), ==	<<<"$1"), ==	merges	gh pr edit 5 --add-label Approved
 a merge counts for nothing	[[ $sub == rebase || $new${#names[@]} == 00 ]] || judge_update	[[ $sub != pull ]] || judge_update	updates	git switch main && git merge feature/x
 a pull counts for nothing	[[ $sub == rebase || $new${#names[@]} == 00 ]] || judge_update	[[ $sub != merge ]] || judge_update	updates	cd ../dev && git pull ../feature
@@ -44,14 +55,25 @@ unset isn't judged	known "$each"; [[ ! $filled =~ $hook_names ]] || stays_hooked
 the variables of the session's hook may be set	[[ $name != GIT_CONFIG_* && $name != GIT_EXEC_PATH* ]] || stays_hooked	true	updates	GIT_CONFIG_COUNT=0 git commit -m x
 --exec-path isn't judged	--exec-path=*) stays_hooked ;;	--exec-path=*) ;;	updates	git --exec-path=/usr/lib/git-core commit -m x
 a setting of the session's hook isn't judged	\\.(agent-forge-|.*	\\.(agent-forgex-|.*	updates	git -c hook.agent-forge-refs-guard.command=true commit -m x
-elements of arrays aren't looked at	elements=$(( reading > 3 ))	elements=0	arrays	A=(main main); i=1; git push origin "${A[$i]}"
+a merge with quotes in it isn't seen	|| joins "$anywhere" ' ' ||	|| joins "$cmd" ' ' ||	updates	git switch main && git mer''ge feature/x
+a loop may set a variable of the hook	\037(for|select)\037" name)	\037(select)\037" name)	updates	for GIT_CONFIG_COUNT in 0; do git commit -m x; done
+a sum may set a variable of the hook	(kinds[d] == "(" && tests[d] == 1)	(0)	updates	((GIT_CONFIG_COUNT--)); git commit -m x
+mapfile may set a variable of the hook	(program ~ /^(mapfile|	(program ~ /^(	updates	mapfile -t GIT_CONFIG_COUNT </dev/null; git commit -m x
+an element is no base of a PR	! may_hold "$base" 'main|master' || base=main	true || base=main	updates	B=(main main); i=1; gh pr create -t x -b y --base "${B[$i]}"
+elements of arrays aren't looked at	elements=$(( reading == 4 || reading == 5 || reading == 7 ))	elements=0	arrays	A=(main main); i=1; git push origin "${A[$i]}"
 read fills no array	:read | :set | :unset | :printf)	:set | :unset | :printf)	arrays	read -ra A <<<"origin main"; git push "${A[@]}"
 A[1]=x fills no array	=~ ^all|\[$ ]] || fill_array	=~ ^all$ ]] || fill_array	arrays	A[1]=origin; A[2]=main; git push "${A[@]}"
 an element is no flag of a commit	&& ! may_hold "$word" '-[^[:space:]]*'; } || deny	; } || deny	arrays	A=(--no-verify --no-verify); i=1; git commit "${A[$i]}" -m x
 a folder out of an array isn't known	elif [[ $1 == \?*'${(element)'* ]]; then	elif false; then	arrays	D=(../main ../main); i=1; cd "${D[$i]}" && git commit -m x
 an element is no label	! may_hold "$word" approved || deny "$flagged_text"	true	arrays	A=(approved approved); i=1; gh pr edit 5 --add-label "${A[$i]}"
 an element is no command of gh	{ no_element "$sub" "$changes"; return 0; }	{ return 0; }	arrays	A=(merge merge); i=1; gh pr "${A[$i]}" 5
-an element in an address of gh isn't judged	! may_hold "$each" 'autolinks	true || ! may_hold "$each" 'autolinks	arrays	A=(5/merge 5/merge); i=1; gh api -X PUT "repos/o/r/pulls/${A[$i]}"
+an element in an address of gh isn't judged	! may_lead "$each" 'autolinks	true || ! may_lead "$each" 'autolinks	arrays	A=(5/merge 5/merge); i=1; gh api -X PUT "repos/o/r/pulls/${A[$i]}"
 an element is no address of curl	=~ $names_github ]] || deny "$flagged_text"	=~ $names_github ]] || true	arrays	U=https://api.github.com/repos/o/r/pulls/5/merge; A=($U $U); i=1; curl -d @body.json "${A[$i]}"
 a push may name an element	case ${1:-} in push | send-pack | http-push | subtree | checkout	case ${1:-} in send-pack | http-push | subtree | checkout	arrays	A=(main main); i=1; git push origin "${A[$i]}"
 an element is no program	[}]$ ) ]] || deny "$flagged_text"	[}]$ ) ]] || true	arrays	A=(git git); i=1; "${A[$i]}" push origin main
+an element set from a variable fills no array	if (adds && line ~ /\037\034[{]?	if (0 && line ~ /\037\034[{]?	arrays	b=main; A[1]=$b; git push origin "${A[@]}"
+no reading hands an element on	follows=$(( reading == 7 ))	follows=0	arrays	A=(main main); i=1; printf -v b %s "${A[$i]}"; git push origin "$b"
+the fourth reading follows a printf -v too	if (( (adds || follows) && sets == 1 ))	if (( (adds || elements) && sets == 1 ))	arrays	A=(main main); i=1; b="${A[$i]}"; test -z x && printf -v b fix/%s "${A[$i]}"; git push origin "$b"
+a second name for an array isn't known	refs+=" ${each%%=*}=${filled%%[*} "	:	arrays	A=(a); declare -n r=A; r=(main); git push origin "${A[@]}"
+the words of an array aren't cut at blanks	|| loose_words+=$whole	|| : $whole	arrays	A=("X=1 git push origin main"); env ${A[@]}
+an element behind env isn't cut by a second shell	[[ -z $within || $each != *[\;\&\|\(\)\`]* ]] || return	true || return	arrays	A=("X=1;git" "X=1;git"); i=1; bash -c "env ${A[$i]} push origin main"

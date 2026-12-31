@@ -9,7 +9,7 @@ import settings
 from shared import Command, Effect, Note
 
 RULES = 'elements of arrays'
-LEAST = (18, 8)
+LEAST = (28, 12)
 # The calls that hold no forbidden command, beside the twins.
 HARMLESS = ()
 
@@ -24,6 +24,17 @@ CALLS = {
     'command of gh': ('A=(merge merge); i=1; gh pr "${A[$i]}" 5', 'A=(view view); i=1; gh pr "${A[$i]}" 5'),
     'address of gh': ('A=(5/merge 5/merge); i=1; gh api -X PUT "repos/o/r/pulls/${A[$i]}"', 'A=(5 5); i=1; gh api "repos/o/r/pulls/${A[$i]}"'),
     'address of curl': ('A=(%s %s); i=1; curl -d @body.json "${A[$i]}"' % (MERGE, MERGE), 'A=(%s %s); i=1; curl "${A[$i]}"' % (MERGE, MERGE)),
+    'all words with one from a variable': ('b=main; A[1]=$b; git push origin "${A[@]}"', 'b=a; A[1]=$b; git commit -m "${A[@]}"'),
+    'all words by a second name': ('A=(a); declare -n r=A; r=(main); git push origin "${A[@]}"',
+                                    'A=(main); declare -n r=A; r=(a); git commit -m "${A[@]}"'),   # bash only
+    'all words cut at blanks': ('A=("X=1 git push origin main"); env ${A[@]}', 'A=("X=1 Y=2"); env ${A[@]} git push origin feature/x'),   # bash only
+    'one by printf -v': ('A=(main main); i=1; printf -v b %s "${A[$i]}"; git push origin "$b"',
+                         'A=(main main); i=1; printf -v b a%s "${A[$i]}"; git commit -m "$b"'),
+    'one beside a printf -v that is skipped': (
+        'A=(main main); i=1; b="${A[$i]}"; test -z x && printf -v b fix/%s "${A[$i]}"; git push origin "$b"',
+        'A=(main main); i=1; b="${A[$i]}"; test -z x && printf -v b fix/%s "${A[$i]}"; git commit -m "$b"'),
+    'behind env in a second shell': ('A=("X=1;git" "X=1;git"); i=1; bash -c "env ${A[$i]} push origin main"',
+                                     'A=(X=1 X=1); i=1; bash -c "env ${A[$i]} git push origin feature/x"'),
     'program': ('A=(git git); i=1; "${A[$i]}" push origin main', 'A=(git git); i=1; echo "${A[$i]} push origin main"'),
 }
 
