@@ -4352,6 +4352,34 @@ allow	feature	G='git -C ../feature'; ${=G} status
 allow	feature	c='printf %s x'; ${(z)c}
 allow	feature	G='git -C ../feature'; ${=G} commit -m x
 allow	feature	c='origin feature/x'; git push ${=c}
+deny	feature	M="x --no-verify"; git commit -m "${=M}"
+deny	feature	M="x --no-verify"; git commit -m "$=M"
+deny	feature	F=(x "HEAD --no-verify"); git commit -C "${=F[$i]}"
+deny	feature	M="fix/a main"; git push origin "${=M}"
+allow	feature	M="fix the main menu"; git commit -m "${=M}"
+allow	feature	M="x --no-verify"; echo "${=N}"; git commit -m "$M"
+deny	feature	t="x --auto y"; echo ${=t}; gh pr merge 5 --subject "$t"
+deny	with_dev	t="x --base dev"; echo ${=t}; gh pr create --base main --title "$t"
+deny	with_dev	t="x --base dev"; echo ${=t}; gh pr create --title "$t" --body y
+deny	with_dev	t="x -R o/other"; echo ${=t}; gh pr create --base main --title "$t" --body y
+deny	with_dev	t="x -B dev"; echo ${=t}; gh pr create -B main --title "$t" --body y
+deny	with_dev	t="x -B dev"; echo ${=t}; gh pr create --title "$t" --body y
+deny	feature	t="x -X GET"; echo ${=t}; curl -X PUT -d "$t" https://api.github.com/repos/o/r/pulls/5/merge
+deny	feature	t="x --get"; echo ${=t}; curl -d "$t" https://api.github.com/repos/o/r/rulesets
+deny	feature	M="x --no-verify"; git commit -m "${(s: :)M}"
+deny	feature	M="x --no-verify"; git commit -m "${(@z)M}"
+deny	feature	M="x --no-verify"; git commit -m "${(zQ)M}"
+deny	feature	t="x --auto y"; gh pr merge 5 --subject "$=t"
+deny	feature	t="x --auto y"; gh pr merge 5 --subject "${=t}"
+allow	feature	P="pytest -n 4"; ${=P} tests && git commit -m "run $P"
+allow	feature	args="-n 5"; git log ${=args}; git commit -m "log with $args"
+allow	feature	files=(${(f)"$(git diff --name-only de75b38..HEAD)"}); for f in $files; do bash -n $f || echo "bash -n failed $f"; done
+allow	feature	A=(${(@f)"$(git diff --name-only)"}); shellcheck ${A[@]}
+deny	feature	P="push,origin,main"; git ${(s:,:)P}
+deny	feature	P="push,origin,main"; git "${(@s:,:)P}"
+deny	feature	x=ma; A=("push origin main" "${(f)x}"); git ${A[@]}
+deny	feature	P="push origin main"; A=("${=P}"); git ${A[@]}
+deny	feature	M="git push origin main"; run() { "$@"; }; run "${=M}"
 allow	feature	for f in ${(f)"$(git ls-files)"}; do echo "$f"; done; git push origin feature/x
 allow	feature	x=${(L)USER}; git commit -m "$x"
 allow	feature	git commit -m "${(j:, :)parts}"
