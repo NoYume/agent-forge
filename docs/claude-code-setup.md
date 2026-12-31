@@ -202,12 +202,12 @@ A pushed commit stays readable by its hash. So take the command out of the commi
 
 The message names the kind, shows up to 50 commands of it and says what the first one did. In a PR that goes into another branch than `dev` it shows no command, because the guard on `dev` may let it through already. Change the guard so that it refuses the command again, and add the command to `review/tests/cases.tsv`.
 
-Letting it through on purpose is the user's decision. Show in the PR why it's right, name the kind in the guard's header and add a line for `guard` to `review/checks/exceptions.tsv` for each command. Its text is the whole command as the message shows it behind two blanks, and it accepts no other one. The first lines of that file explain the columns.
+Letting it through on purpose is the user's decision. Show in the PR why it's right, name the kind in the guard's header and in `NAMED` in `check`, and add a line for `guard` to `review/checks/exceptions.tsv` for each command. Its text is the whole command as the message shows it behind two blanks, and it accepts no other one. The first lines of that file explain the columns.
 
-Two more numbers don't turn the check red, and both are worth a look:
+Two more numbers are worth a look:
 
-- `Let through by both guards` counts the ways past the guard that were open before. Only their kinds are shown, because the output is public.
-- `Newly refused` lists harmless commands that only the new guard refuses. An everyday command among them will stop somebody's work.
+- `Let through by both guards` counts the ways past the guard that were open before. Only their kinds are shown, because the output is public. The sets are public too, so the check is red when the guard's header doesn't name the form of a kind. `NAMED` in `check` holds the words for each.
+- `Newly refused` lists harmless commands that only the new guard refuses. They don't turn the check red, but an everyday command among them will stop somebody's work.
 
 #### A new way past the guard
 
