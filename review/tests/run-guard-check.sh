@@ -927,7 +927,7 @@ WANT
 ended "a looser guard" 1 "guard: changed since $(g rev-parse --short=12 HEAD~2): review/git-guard.sh" 'Newly let through: 2 forbidden commands.' "Let through by both guards: 1." 'Newly refused: 0 harmless commands.' \
   'AGENT_AUTOMERGE): 10 commands, 5 forbidden, 1 let through by both guards, 0 harmless ones newly refused' '  Let through by both, by kind: open 1' \
   "Covered, in the kinds that the sets hold: pushes and commits by git, hooks, a repo's own settings, merges of a PR, the approved label, AGENT_AUTOMERGE." \
-  "Not covered, only in review/tests/cases.tsv: pushes and commits by GitHub's API,"
+  "Not covered, only in review/tests/cases.tsv: pushes and commits by GitHub's API, a merge, a pull, an update-ref, a symbolic-ref or a renamed branch that changes main, master or dev, a PR into main, the variables of the git hook, labels by GraphQL,"
 is "a looser guard: the red message comes last" "$(cat "$tmp/want")" "$(tail -n 9 "$c/said")"
 lacks "a looser guard: what both let through" 'merge 7'
 c=$tmp/run2; rc=$(cat "$c/rc")
