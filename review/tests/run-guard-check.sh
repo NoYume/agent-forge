@@ -823,6 +823,18 @@ for want, status, output, errors in [
         print('want %s for status %s, stdout %r, stderr %r' % (want, status, output, errors))
 PY
 is "what Claude Code takes for a refusal" "" "$(python3 "$tmp/refuses.py" "$checks" "$refusal" 2>&1)"
+# A git that doesn't answer in time has listed no commits, and that's no answer.
+cat >"$tmp/no-answer.py" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import compare
+compare.run = lambda *_: compare.Run(None, '', '', 30)
+try:
+    print(compare.commits('.', '--all'))
+except compare.Failed as reason:
+    print(str(reason).strip())
+PY
+is "a git that is late" "git can't list the commits of a repo:" "$(python3 "$tmp/no-answer.py" "$checks" 2>&1)"
 new slow
 gives merges 'gh pr view 5'
 go --made-up-guards /out/out.json /guards/none.sh /guards/slow.sh merges
