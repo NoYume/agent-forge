@@ -15,8 +15,9 @@ there. <out.json> gets a list with an object for each command:
   seconds           how long the slowest answer took
 
 --opened takes several new guards, and what each says stands under the name of its file without the ending. <out.json>
-then holds only the commands that one of them lets through and the old guard doesn't. The shells run no others, so this
-takes a fraction of the time.
+then holds only the commands that one of them lets through and the old guard doesn't. The shells run no others. A new
+guard that has let through a forbidden command which the old one refuses isn't asked any more, and the rows after that
+have a null for it. So this takes a fraction of the time.
 
 It runs only in a container without a network. Start that with `docker run --init --tmpfs /tmp:exec`. Each answer of a
 guard leaves processes behind, and Docker's init clears them away. Each command gets its own copy of the test repo in
@@ -29,6 +30,7 @@ import fcntl
 import importlib
 import json
 import os
+import random
 import re
 import select
 import shutil
@@ -195,12 +197,18 @@ def compare(out: str, guards: dict[str, str], names: list[str], made_up_guards: 
     commands = [(name, number, command) for name in names for number, command in enumerate(sets[name].commands(), 1)]
     for name in names:
         expect(name, 'commands', sum(of == name for of, _, _ in commands), sets[name].LEAST[0])
+    if opened:   # a set has the commands of a kind in a row, and mixed, one that a guard lets through comes sooner
+        random.Random(0).shuffle(commands)
+    noticed = set()   # the new guards that --opened asks no more
 
     def judge(name: str, number: int, command: Command) -> Optional[dict]:
+        asked = [which for which in guards if which != 'old' and which not in noticed]
+        if not asked:
+            return None
         answers = {'old': ask(box, guards['old'], command.text)} if opened else {}
         if opened and answers['old'].says == 'allow':
             return None
-        new = {which: ask(box, guard, command.text) for which, guard in guards.items() if which != 'old'}
+        new = {which: ask(box, guards[which], command.text) for which in asked}
         if opened and all(answer.says == 'deny' for answer in new.values()):
             return None
         answers.update(new)
@@ -215,7 +223,9 @@ def compare(out: str, guards: dict[str, str], names: list[str], made_up_guards: 
         settled = 'deny' if any(row[shell] for shell in SHELLS) else 'allow'
         if not opened and answers['new'].says != settled:
             answers['old'] = ask(box, guards['old'], command.text)
-        return {**row, 'old': None, **{which: answer.says for which, answer in answers.items()},
+        if opened and settled == 'deny' and answers['old'].says == 'deny':
+            noticed.update(which for which, answer in new.items() if answer.says == 'allow')
+        return {**row, **dict.fromkeys(guards), **{which: answer.says for which, answer in answers.items()},
                 'seconds': {which: answer.run.seconds for which, answer in answers.items()}}
 
     with ThreadPoolExecutor(len(os.sched_getaffinity(0))) as pool:
