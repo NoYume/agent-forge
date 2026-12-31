@@ -7939,6 +7939,10 @@ deny	feature	mapfile -t l <<< needs-review; gh pr edit 12 --remove-label "${l[0]
 # In an address it is refused for a word that its array holds, and not for one elsewhere in the command.
 allow	feature	n=(12 13); i=1; gh api "repos/o/r/issues/${n[$i]}/comments" -f body="Fixed."; gh pr merge "${n[$i]}" --auto --rebase
 allow	feature	n=(12 13); i=1; gh api "repos/o/r/issues/${n[$i]}/comments" -f body="The merge of the pages waits for a rename."
+allow	feature	gh api "repos/acme/pages/issues/${n[$i]}/comments" -f body=x
+allow	feature	n=(12 13); curl -X POST "https://api.github.com/repos/acme/hooks/issues/${n[$i]}/comments" -d '{"body":"x"}'
+deny	feature	n=(x pages); gh api "repos/acme/pages/${n[$i]}" -f body=x
+deny	feature	gh api "repos/acme/pages/pulls/${n[$i]}/merge" -X PUT
 deny	feature	v=(x merge); i=1; gh api -X PUT "repos/o/r/pulls/5/${v[$i]}"
 deny	feature	v=(x hooks); i=1; gh api "repos/o/r/${v[$i]}" -f name=web -f config[url]=https://example.com
 deny	feature	v=(x autolinks autolinks); i=1; gh api "repos/o/r/${v[$i]}" -f key_prefix=y -f url_template=x

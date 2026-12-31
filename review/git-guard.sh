@@ -2942,12 +2942,19 @@ read_fields() {
 # judge_writes <method>: a call that writes to `addresses`, with the fields or the bodies in `said`. unread is 1 when it has
 # one that can't be read. A method that only a run would tell may be any, so it counts as one that replaces or removes.
 replaces='^(PUT|PATCH|DELETE)$|[$`{]'
+may_lead() { # may_lead <address> <words>: as may_hold, but the name of the repo may be one of the words
+  local address=$1 anywhere=$anywhere
+  if [[ $1 == *'${(element)'* && $1 =~ (^|/)repos(/[A-Za-z0-9_.-]+){2}/ ]]; then
+    anywhere=${anywhere//"${BASH_REMATCH[0]}"/ } address=${address/"${BASH_REMATCH[0]}"/ }
+  fi
+  may_hold "$address" "$2"
+}
 judge_writes() {
   local method=$1 each address repo rest text allowed fields=() below host='^([A-Za-z]+:/+[^/]+|[^/]*[.][^/]*)/+([^/].*)$' unnamed='^\*[^/]*/+((repos|repositories|(api/)?graphql|gists|user|users|orgs)(/.*)?)$'
   local elsewhere=$'(^|\035)[0-9.]*query=[[:space:]]*[@$`]' behind_two='^(repositories/[^/]+|repos/[^/]+/[^/]+)/(.+)$' behind_one='^(repos/)?\*[^/]*/(.+)$' beside='(^| )(head=|[$`])'
   read_fields
   for each in "${addresses[@]}"; do
-    ! may_hold "$each" 'autolinks|merges?|merge-upstream|hooks|keys|rulesets|protection|reactions|environments|pages|transfer|rename|update-branch' || deny "$flagged_text"
+    ! may_lead "$each" 'autolinks|merges?|merge-upstream|hooks|keys|rulesets|protection|reactions|environments|pages|transfer|rename|update-branch' || deny "$flagged_text"
     known "$each"; [[ ! $filled =~ ^https?://(localhost|127\.0\.0\.1|\[[0-9a-f:]+\])(:([0-9]+|[\$\`][^/@]*))?(/|$) ]] || continue   # a test's own server
     read_address "$each"
     [[ ! $address =~ $host ]] || address=${BASH_REMATCH[2]}
