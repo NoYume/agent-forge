@@ -7834,6 +7834,36 @@ deny	feature	e=(CI=1 GIT_CONFIG_COUNT=0); i=1; env "${e[$i]}" git commit -m x
 deny	feature	e=(CI=1 "GIT_SSH_COMMAND=git push origin main"); i=1; env "${e[$i]}" git fetch
 deny	feature	e=(CI=1 "-S git push origin main"); i=1; env "${e[$i]}"
 deny	feature	e=(CI=1 CI=0); i=1; env "${e[$i]}" git push origin main
+deny	feature	e=("A=1 git push origin main"); env ${e[@]}
+deny	feature	e=(A=1 "B=2 git"); env ${e[@]:0} push origin main
+deny	feature	e=("A=1 git push origin main"); sudo ${e[@]}
+deny	feature	e=("A=1 GIT_CONFIG_COUNT=0"); env ${e[@]} git commit -m x
+deny	feature	c=("git push" origin main); timeout 60 ${c[@]}
+allow	feature	e=("A=1 B=2" C=3); env ${e[@]} git push origin feature
+allow	feature	e=("A=1 git push origin main"); env "${e[@]}" ls
+allow	feature	A="x y"$Z git commit -m x
+deny	feature	c=("git push $opts" "origin main"); ${c[@]}
+deny	feature	c=("git push $opts" origin main); ${c[@]}
+deny	feature	c=("git -C $dir push" origin main); ${c[@]}
+deny	feature	c=("A=$x git push" origin main); env ${c[@]}
+deny	feature	c=("TOKEN=$T git commit --no-verify"); env ${c[@]} -m x
+deny	feature	c=("TOKEN=$T HUSKY=0"); env ${c[@]} git commit -m x
+deny	feature	c=("PATH=$PATH GIT_CONFIG_COUNT=0"); env ${c[@]} git commit -m x
+deny	feature	c=("PATH=$HOME/bin:$PATH GIT_CONFIG_COUNT=0" A=1); env ${c[@]} git commit -m x
+deny	feature	e=("A=$x git"); env ${e[@]} push origin main
+deny	feature	e=("A=$(date) git"); env ${e[@]} push origin main
+deny	feature	A=("X=a echo"); env ${A[@]} gh pr merge 5
+deny	feature	A=("MSG=run the echo"); env ${A[@]} gh pr merge 5
+deny	feature	A=("MSG=see man git"); env ${A[@]} gh pr merge 5 --squash
+deny	feature	A=("X=a echo"); env ${A[@]} git push origin main
+allow	feature	A=(fix/a fix/b); for b in ${A[@]}; do git push origin $b; done
+allow	feature	A=("pytest -q" "ruff check"); for c in ${A[@]}; do echo $c; done; git commit -m "x"
+allow	feature	A=(-m "one two"); git commit ${A[@]}
+deny	feature	c=("git push" origin main); run() { echo "+ $*"; "$@"; }; run ${c[@]}
+deny	feature	c=("-m x --no-verify"); p() { git commit "$@"; }; p ${c[@]}
+deny	feature	c=("x main"); p() { git push origin "$2"; }; p ${c[@]}
+allow	feature	c=(git commit -m "docs: say what git push origin main does"); run() { echo "+ $*"; "$@"; }; run "${c[@]}"
+allow	feature	files=("a b.txt" c.txt); add() { git add -- "$@"; }; add ${files[@]} && git commit -m x
 # An element in a call of gh is refused where it may be a label or a flag, and not for a word in a text.
 allow	feature	prs=(12 13); for i in 0 1; do gh pr edit "${prs[$i]}" --add-label needs-review; done
 allow	feature	t=("fix: a" "fix: b"); i=1; gh pr create --base dev --title "${t[$i]}" --body x --label needs-review

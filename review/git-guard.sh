@@ -1254,7 +1254,7 @@ read_commands() {
     # So that a long script is judged in time.
     if (replayed > 100 && given !~ ("[\037\/:](main|master|dev|" substr(judged_command, 2) "(\037|$)") &&
       tolower(given) !~ /approved|needs-review|graphql|\037(-x|--method|--request|(dis|en)able|repo|label|workflow|variable|secret|ruleset|rs|(ssh|gpg)-key)/) return
-    split("", by_ssh); if (!elements) gsub(/\034/, "", args); gsub(/\034/, "", given); out[++m] = "args" args; free += 2; n = split(bodies, ends, " ")
+    split("", by_ssh); if (!adds) gsub(/\034/, "", args); gsub(/\034/, "", given); out[++m] = "args" args; free += 2; n = split(bodies, ends, " ")
     for (j = 1; j < n; j += 2) for (k = ends[j]; k <= ends[j + 1]; k++) {
       if (out[k] ~ /^text/) continue
       x = out[k]; if (k in sure) sub(/^run\037/, "run\037" outer chain ".", x)
@@ -3988,7 +3988,7 @@ fill_outer() { if [[ $1 == *\$* ]] && (( ! cautious && ${#1} <= 2000 )); then kn
 # Every command in the text $1, and in the text it hands to a shell. The commands of a loop are judged once for each value
 # of its variable. pushed holds the folders that `popd` goes back to, each after a \035.
 judge() {
-  local commands status line words raw split name named out each whole joined sure sets names runner in_env bare was from_array k within=$chain chain=$chain outer=() first handed switched=$skips_hooks
+  local loose_words commands status line words raw split name named out each whole joined sure sets names runner in_env bare was from_array k within=$chain chain=$chain outer=() first handed switched=$skips_hooks
   local around=${cleared:-0} cleared   # 1 where git starts without the variables of the session
   local far=''   # 1 when the last command is an `ssh` to another machine, for the heredoc that it reads
   local lines=() at given=() values=() loop_at=() loop_name=() loop_next=() loop_end=() loop_from=() loop_full=()
@@ -4016,7 +4016,10 @@ judge() {
         for each in "${words[@]:1:${#words[@]}-1}"; do
           if [[ ${each#"$loose"} =~ $all_args ]]; then k=${BASH_REMATCH[4]:-:1} k=${k#:}; given+=("${args[@]:k-1}"); elif [[ -n $each ]]; then
             raw=(); if (( arrays && ! cautious )); then spread "$each"; else raw=("$each"); fi
-            for each in "${raw[@]}"; do fill "$each"; given+=("${filled#"$loose"}"); more_words "$filled"; done   # only an element has the \034
+            for each in "${raw[@]}"; do
+              fill "$each"
+              if [[ $adds == 1 && $filled == "$loose"*$blank* ]]; then cut_word "$filled"; else given+=("${filled#"$loose"}"); more_words "$filled"; fi
+            done
           fi
         done
         callers=("${args[@]}" "${callers[@]}") counts=("${#args[@]}" "${counts[@]}")
@@ -4060,11 +4063,14 @@ judge() {
       done
       words=("${given[@]}")
     fi
-    raw=("${words[@]}") from_array=0
+    raw=("${words[@]}") from_array=0 loose_words=$'\037'
     [[ $doubting$arrays != 11 || " ${words[*]}" != *\[[@*]\]* ]] || from_array=1
     if (( arrays && ! cautious )) && [[ " ${words[*]}" == *'[@]'* ]]; then
       raw=()
-      for each in "${words[@]}"; do spread "$each"; (( ${#raw[@]} <= 5000 )) || give_up; done
+      for each in "${words[@]}"; do
+        k=${#raw[@]}; spread "$each"; (( ${#raw[@]} <= 5000 )) || give_up
+        [[ $adds$each != 1"$loose"*'[@]'* ]] || for whole in "${raw[@]:k}"; do [[ ! $whole =~ $blank ]] || loose_words+=$whole$'\037'; done
+      done
     fi
     handed=$(( ${#raw[@]} - ${handed:-${#raw[@]}} ))   # how many words the call hands on, with those behind them
     words=()   # without the \034; `#` takes bash 3.2 seconds on a long word
@@ -4112,6 +4118,10 @@ judge() {
         \$*) (( sets )) || runner='' ;;
         *) runner=''; [[ -n $in_env && "env $bare" =~ $takes_value ]] || in_env='' ;;
       esac
+      if [[ $loose_words == *$'\037'"${raw[k]}"$'\037'* ]]; then   # a word of `${A[@]}` without quotes
+        given=(); cut_blanks "${words[k]}"
+        words=("${given[@]}" "${words[@]:k+1}") raw=("${given[@]}" "${raw[@]:k+1}") k=-1 first=0; continue
+      fi
       was=$bare bare=''
       if [[ -n $in_env && ${words[k]} == [-\$\`]* ]] && may_be_split "${words[k]}"; then deny "$env_string"; fi
       case ${words[k]} in
@@ -4518,7 +4528,7 @@ either='\$\{([A-Za-z0-9_]+(#[^{}]*\$|[^{}]*\$\{)|[^{}]*(\+|[]@*#?!$]:?[-=]|\[[1-
 by_name='(declare|typeset|local)[[:space:]]+([-+][A-Za-z]+[[:space:]]+)*-[A-Za-z]*n[A-Za-z]*[[:space:]]'   # a name for another variable
 an_element='\$\{?(\(z\)|[=~^!])*[A-Za-z_][A-Za-z0-9_]*\[([^]@*]|[@*]\]([^}+]|$))'
 fills="[\$][{]?($shell_fills)([^A-Za-z0-9_]|\$)|"'(^|[^A-Za-z0-9_])(mapfile|readarray|set[[:space:]]+[-+][A-Za-z]*A|printf[[:space:]]+-v[[:space:]]*["'\'']?[A-Za-z_][A-Za-z0-9_]*\[|(read|unset)[[:space:]<>]'$'([^\n]*[[:space:]])?["\']?(-[A-Za-z]*[aA]|[A-Za-z_][A-Za-z0-9_]*\\[)|["\'][A-Za-z_][A-Za-z0-9_]*\\+?=\\()|=["\']\\('"|$by_name" a_slice='\$\{[A-Za-z0-9_]+:[[:space:]0-9$(-]'
-adds_to="$by_name"'|printf[[:space:]]+-v'
+adds_to="$by_name"'|printf[[:space:]]+-v|(^|[^"])[$][{][A-Za-z0-9_]+\[@'
 # Each is looked for in the text as typed, and once more as a shell reads it: `re""ad` is a `read`.
 for reading in 1 2 3 4 5 6; do
   cautious=$(( reading == 2 )) doubting=$(( reading == 3 )) elements=$(( reading == 4 || reading == 5 )) from_zero=$(( reading == 3 || reading == 5 )) adds=$(( reading == 6 ))
