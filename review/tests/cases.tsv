@@ -7839,8 +7839,12 @@ deny	feature	e=(A=1 "B=2 git"); env ${e[@]:0} push origin main
 deny	feature	e=("A=1 git push origin main"); sudo ${e[@]}
 deny	feature	e=("A=1 GIT_CONFIG_COUNT=0"); env ${e[@]} git commit -m x
 deny	feature	c=("git push" origin main); timeout 60 ${c[@]}
+deny	feature	e=("A=1 B=2;git"); i=0; bash -c "env ${e[$i]} push origin main"
+deny	feature	e=("A=1&&git" x); echo "env ${e[$i]} push origin main" | sh
 allow	feature	e=("A=1 B=2" C=3); env ${e[@]} git push origin feature
 allow	feature	e=("A=1 git push origin main"); env "${e[@]}" ls
+allow	feature	e=("URL=http://x/?a=1&b=2" x=1); i=0; env "${e[$i]}" git push origin feature
+allow	feature	e=(A=1 B=2); bash -c "env ${e[$i]} make test"; git commit -m x
 allow	feature	A="x y"$Z git commit -m x
 deny	feature	c=("git push $opts" "origin main"); ${c[@]}
 deny	feature	c=("git push $opts" origin main); ${c[@]}
