@@ -1231,6 +1231,20 @@ printf '%s\n' 'FROM x' "RUN $b" >"$tmp/take/Dockerfile"
 takes "a Dockerfile" Dockerfile "2-2 $b"
 printf '%s\n' 'A PR text.' '```' 'b=x' 'git tag "$b"' '```' >"$tmp/take/pr-body"
 takes "a file without an ending counts as Markdown and as code" pr-body '3-4 block: b=x{nl}git tag "$b"' '4-4 git tag "$b"'
+# So does one whose ending says nothing, as mktemp makes them.
+printf '%s\n' 'A PR text.' '```' 'b=x' 'git tag "$b"' '```' 'git log' >"$tmp/take/text"
+for name in tmp.Ab12Cd x.txt x.body pr-1.2 x.md.bak; do
+  cp "$tmp/take/text" "$tmp/take/$name"
+  takes "a PR text in $name" "$name" '3-4 block: b=x{nl}git tag "$b"' '4-4 git tag "$b"' '6-6 git log'
+done
+for name in x.MD x.markdown; do
+  cp "$tmp/take/text" "$tmp/take/$name"
+  is "Markdown in $name" "$(printf '%s\n' '3-4 block: b=x{nl}git tag "$b"' '4-4 git tag "$b"')" "$(cd "$tmp/take" && python3 "$tmp/take.py" "$checks" "$name" 2>&1)"
+done
+cp "$tmp/take/tool" "$tmp/take/tool.Ab12Cd"; takes "a script from mktemp" tool.Ab12Cd '3-3 git log'
+is "a script from mktemp is no Markdown" "" "$(grep block "$tmp/got")"
+{ printf '\357\273\277'; sed 1d "$tmp/take/text"; } >"$tmp/take/mark.md"
+takes "a file that starts with a byte order mark" mark.md '2-3 block: b=x{nl}git tag "$b"'
 printf '%s\n' 'fix: refuse git tag x through a pipe' '' 'Also `git log`' 'or git show HEAD, too.' 'No "git tag y" past git show -s HEAD $(ls) here.' >"$tmp/take/message"
 takes "a commit message" message '1-1 git tag x' '1-1 git tag x through a pipe' '3-3 git log' '4-4 git show HEAD' '5-5 git tag y' '5-5 git show -s HEAD $(ls)'
 printf '%s\n' 'if git log "$(ls; ls)" 2>&1; then' 'f() { git tag "a;b" && ls; }' 'x=$(git show $(ls))' >"$tmp/take/parts.sh"
@@ -1385,7 +1399,8 @@ printf -- '- `%s`\n' 'git push origin <branch>:dev' 'git commit --no-verify … 
 printf '%s\n' '```' 'git status' 'rm -rf ../*; git log' '```' >>"$made/docs/untracked.md"
 printf '%s\n' 'A PR text.' 'It says `git push origin dev`.' >"$tmp/pr.md"
 printf '%s\n' '```' 'b=dev' 'git push origin "$b"' '```' >"$tmp/pr-body"
-check --texts "$tmp/pr.md" "$tmp/pr-body" "$made/docs/x.py"
+cp "$tmp/pr-body" "$tmp/tmp.Ab12Cd"
+check --texts "$tmp/pr.md" "$tmp/pr-body" "$tmp/tmp.Ab12Cd" "$made/docs/x.py"
 cat >"$tmp/want" <<WANT
 1
 docs/gone.md:1 in commit $gone
@@ -1419,6 +1434,7 @@ docs/untracked.md:7
 docs/untracked.md:9
 $tmp/pr.md:2
 $tmp/pr-body:2-3
+$tmp/tmp.Ab12Cd:2-3
 docs/x.py:2
 WANT
 is "each place, with its line and its commit" "" "$(places | diff "$tmp/want" - || true)"
@@ -1522,6 +1538,7 @@ made=$tmp/texts
 # When there is no result.
 ENDS=1 check --texts "$tmp/pr.md"; ended "texts without Docker" 2 'status 1'
 check --texts "$tmp/none.md"; ended "a text that isn't there" 2 "$tmp/none.md"
+check --texts -; ended "a text from stdin" 2 "a file can't be read"
 check --texts --old "$tmp/strict.sh"; ended "texts and two guards" 2 '--texts'
 sed 's/^    refuse_elsewhere()/    sys.exit(137)/' "$checks/texts.py" >"$made/review/checks/guard/texts.py"
 check --texts "$tmp/pr.md"

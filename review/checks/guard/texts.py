@@ -7,11 +7,11 @@ commands out with `commands` and starts this file in the container of compare.py
 A command is a text that names git, gh, curl or a shell, in one of these places:
 
   a cell of a .tsv   with {nl} for a new line and {main} for the folder on main, as in review/tests/cases.tsv
-  a code span        in Markdown: a .md, a .txt, a commit message, and a file without an ending that doesn't start with #!,
-                     such as a PR text
+  a code span        in Markdown: a .md, a .markdown, a commit message, and a file with another ending than those in CODE,
+                     or with none, that doesn't start with #!, such as a PR text in a file that mktemp made
   a code block       there too, fenced or indented, also in a quote: each line, and the block as a whole
-  a line             of any other file, and of one without an ending too, as it stands. In JSON each string counts, and not
-                     the line. What stands between two tags of HTML in the line or the string counts too
+  a line             of any file but a .md and a .markdown, as it stands. In JSON each string counts, and not the line. What
+                     stands between two tags of HTML in the line or the string counts too
 
 A span or a line is seldom a command from its first letter on, so these parts of it count too:
 
@@ -50,6 +50,10 @@ from typing import Iterator, NamedTuple
 
 from compare import REAL_GIT, SETS, SHELLS, Failed, ask, expect_work, limits_hit, refuse_elsewhere, refuses, run_command, set_up, what_it_did
 
+# The endings of code in this repo. A file with another one is read as Markdown and as code, so one that is missing here costs
+# time and hides nothing.
+CODE = ('.cmd', '.css', '.diff', '.jq', '.js', '.mjs', '.pl', '.py', '.sb', '.sh', '.swift', '.toml', '.yaml', '.yml')
+MARKDOWN = ('.md', '.markdown')
 NAMES = re.compile(r'(?<![\w.-])(?:git|gh|curl|(?:ba|z|da|k)?sh)(?![\w-])')
 QUOTED = [re.compile(pattern) for pattern in (r"'([^']*)'", r'"((?:[^"\\]|\\.)*)"', '`([^`]*)`')]
 SPAN = re.compile(r'(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)', re.S)
@@ -111,19 +115,22 @@ def commands(name: str, text: str) -> list[Found]:
         text = text.replace('\0', '')
         lines = ((1 + text.count('\n', 0, found.start()), found[0]) for found in IN_BYTES.finditer(text))
         return [Found(line, line, found, why=ZERO_BYTE) for line, found in lines]
-    path, lines = Path(name), text.replace('\r\n', '\n').split('\n')
-    if path.suffix == '.tsv':
+    text = text.replace('\r\n', '\n').lstrip('\ufeff')   # some editors put a byte order mark in front
+    ending, script, lines = Path(name).suffix.lower(), text.startswith('#!'), text.split('\n')
+    if ending == '.tsv':
         found = cells(lines)
-    elif path.suffix.lower() in ('.html', '.htm'):
+    elif ending in ('.html', '.htm'):
         found = in_html(lines, 1)
-    elif path.suffix in ('.json', '.jsonl'):
+    elif ending in ('.json', '.jsonl'):
         found = strings(lines)
     elif not name:
         found = [*markdown(lines), *prose(lines)]
-    elif path.suffix not in ('', '.md', '.txt') or text.startswith('#!'):
+    elif ending in MARKDOWN and not script:
+        found = markdown(lines)
+    elif ending in CODE or script and ending not in MARKDOWN:
         found = code(lines, 1)
-    else:   # without an ending it can be a PR text or a Dockerfile
-        found = [*markdown(lines), *([] if path.suffix else code(lines, 1))]
+    else:   # the ending doesn't tell whether it's a PR text or a Dockerfile
+        found = [*markdown(lines), *code(lines, 1)]
     named = [one for one in dict.fromkeys(found) if NAMES.search(re.sub(r'["\'\\]', '', one.text))]
     return [one if len(one.text.encode()) < LONGEST else one._replace(why=TOO_LONG) for one in named]
 
