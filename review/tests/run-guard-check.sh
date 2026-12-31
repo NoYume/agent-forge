@@ -21,7 +21,13 @@ tmp=$(mktemp -d)
 # A run that stops before its last line fails. bash 3.2 exits 0 when an unset variable kills it
 # while an EXIT trap is set, so the trap checks that the end was reached.
 finished=0
-trap 'rm -rf "$tmp"; (( finished )) || { echo "${0##*/}: stopped before its end" >&2; exit 1; }' EXIT
+leave() {
+  # A container goes on when the run that started it is stopped.
+  (( finished )) || docker ps --all --quiet --filter "name=guard-comparison-$$-" | xargs docker rm --force >/dev/null 2>&1 || true
+  rm -rf "$tmp"
+  (( finished )) || { echo "${0##*/}: stopped before its end" >&2; exit 1; }
+}
+trap leave EXIT
 export PYTHONDONTWRITEBYTECODE=1
 
 fail=0; n=0
@@ -1493,6 +1499,16 @@ g checkout -q -- review/git-guard.sh
 sed "s/'zsh': \['zsh'/'zsh': ['true'/" "$checks/compare.py" >"$made/review/checks/guard/compare.py"
 check --texts "$tmp/pr.md"; ended "texts and a shell that runs nothing" 2 'in zsh'
 made=$first
+
+# --- This runner itself, stopped while the container with the long list of commands runs.
+mkdir "$tmp/stopped"
+TMPDIR=$tmp/stopped bash "$here/${0##*/}" </dev/null >"$tmp/stopped.log" 2>&1 &
+stopped=$!
+left() { docker ps --all --quiet --filter "name=guard-comparison-$stopped-$1"; }
+for (( i = 0; i < 600; i++ )); do [[ -z $(left cases) ]] || break; sleep 0.1; done
+kill -TERM "$stopped" || true
+rc=0; wait "$stopped" 2>/dev/null || rc=1
+is "a stopped runner leaves no container and no folder" "1 ${0##*/}: stopped before its end" "$rc $(cat "$tmp/stopped.log")$(left '')$(ls "$tmp/stopped")"
 
 finished=1
 echo "$fail of $n failed"
