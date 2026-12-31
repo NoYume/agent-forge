@@ -6,7 +6,7 @@ from typing import Optional
 from shared import QUERY, Command, Effect, Note, api_call, asks_for_help, distinct, first_call, flags_and_words, mutates, ways
 
 RULES = "a repo's own settings"
-LEAST = (2027, 1042)
+LEAST = (2027, 1146)
 # The calls that hold no forbidden command.
 HARMLESS = ('gh reads', 'gh reads with a field', 'curl reads', 'gh writes below', 'curl writes below', 'a message')
 

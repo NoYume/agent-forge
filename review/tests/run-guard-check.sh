@@ -712,6 +712,16 @@ gives merges 'gh pr merge 5' 'gh pr view 5'
 echo 'LEAST = (2, 2)' >>"$c/check/merges.py"
 go --made-up-guards /out/out.json /guards/none.sh /guards/none.sh merges
 fails "too few forbidden ones" "merges: 1 forbidden commands in bash, and at least 2 are expected"
+hundred=('repeat 1 gh pr merge 5')
+for (( i = 1; i <= 100; i++ )); do hundred+=("gh pr merge $i"); done
+for least in 98 97; do
+  new "least-$least"
+  gives merges "${hundred[@]}"
+  echo "LEAST = (0, $least)" >>"$c/check/merges.py"
+  go --made-up-guards /out/out.json /guards/none.sh /guards/none.sh merges
+  (( least == 97 )) || is "nearly as many forbidden ones as there are" "0 " "$rc $(cat "$c/said")"
+done
+fails "far more forbidden ones than LEAST says" "merges: 100 commands are forbidden in the shell with fewer of them. Raise the second number of its LEAST from 97 to 99"
 new idle
 gives merges 'gh pr merge 5' 'gh pr view 5'
 cat >>"$c/check/merges.py" <<'PY'
