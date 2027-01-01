@@ -893,7 +893,7 @@ session_hooks="The git hooks of this session come with its environment. Leave gi
 stays_hooked() { [[ -n $on_host ]] || deny "$session_hooks"; }   # another machine has no hook of this session
 hook_names='GIT_(CONFIG_(COUNT|KEY|VALUE|PARAMETERS|[]*?@[{}$])|CONFIG[]*?@[{}$]|EXEC_PATH|[]*?@[{}$ ])|--local-env-vars'
 # The command of a hook manager that takes its hooks out of the repo.
-! has "${w}(pre[-_]commit|lefthook|husky|overcommit)(@[^[:space:]]*)?([[:space:]]+-[^[:space:]]*)*[[:space:]]+(--)?uninstall([^[:alnum:]_-]|$)" ||
+! has "${w}(pre[-_]commit|lefthook|husky|overcommit)(@[^[:space:]]*)?([[:space:]]+-[^[:space:]]*([[:space:]]+(auto|on|off))?)*[[:space:]]+(--)?uninstall([^[:alnum:]_-]|$)|${w}overcommit([[:space:]]+-[^[:space:]]*)*[[:space:]]+(-[a-z]*u|--un[a-z]*)([^[:alnum:]_-]|$)" ||
   deny "$skipped_hooks When the command only mentions this, put the text in a file with the Write tool."
 
 # --- Commits, pushes, and calls that change settings, reactions or runs ---------------
@@ -919,7 +919,7 @@ names_one() {
     { near_hooks "$text" && grep -Eq -- "$takes_hooks" <<<"$text"; } ||
     { grep -Eq -- '(^|[^[:alnum:]_.-])g?env([^[:alnum:]_.-]|$)' <<<"$text" && grep -Eq -- "$option" <<<"$text"; }   # an -S, or a variable that may spell it
 }
-hook_switch='(HUSKY|HUSKY_SKIP_HOOKS|LEFTHOOK|LEFTHOOK_EXCLUDE|SKIP_SIMPLE_GIT_HOOKS|OVERCOMMIT_DISABLE)=|SKIP=([^$]|[$]([^(]|[(][^(]))'   # not `SKIP=$((SKIP+1))`
+hook_switch='(HUSKY|HUSKY_SKIP_HOOKS|LEFTHOOK|LEFTHOOK_EXCLUDE|SKIP_SIMPLE_GIT_HOOKS|OVERCOMMIT_DISABLED?|SKIP_CHECKS|SKIP_HOOKS)[+]?=|SKIP[+]?=([^$]|[$]([^(]|[(][^(]))'   # not `SKIP=$((SKIP+1))`
 # Whether the text $1 may name the folder of the hooks, also in a pattern (`.git/h*`).
 near_hooks() { [[ $1 == *hook* || $1 == *husk* || $1 == *.git/h* ]]; }
 takes_hooks='(^|[^[:alnum:]_.-])(cd|pushd|-C|rm|mv|chmod|unlink|trash|truncate|find)[[:space:]]([^;&|]|[<>]&)*(hooks([[:space:];&|)]|$)|hooks?[][*?{},]|\.git/h|husk|git-?hooks|git-path hooks|-dir\)/hooks|hooks\)?/([*{]|(pre|post|commit|prepare|applypatch|reference)-))'
@@ -1269,7 +1269,7 @@ read_commands() {
   # The words of the line in front of the name, or all of them without one, when a switch of a hook manager is among them. env runs no function.
   function switches(line, name) {
     if (name != "") line = substr(line, 1, index(line "\037", "\037" name "\037") - 1)
-    return line ~ /\037\034?(HUSKY|LEFTHOOK|SKIP|OVERCOMMIT)[A-Z_]*=/ && line !~ /\037env(\037|$)/ ? line : ""
+    return line ~ /\037\034?(HUSKY|LEFTHOOK|SKIP|OVERCOMMIT)[A-Z_]*[+]?=/ && line !~ /\037env(\037|$)/ ? line : ""
   }
   # args are the words as the call has them, given the same ones spelled out, and front is from switches.
   function call(bodies, args, given, front,   k, x, j, n, ends, gone, name, tail, n_th) {
@@ -3396,7 +3396,7 @@ judge_settings() {
 
 # The variables that make a hook manager skip its hooks. skips_hooks is 1 for the command that has one in front of it, and 2 behind
 # an `export`.
-no_hooks='^(HUSKY=0|HUSKY_SKIP_HOOKS=.|LEFTHOOK=(0|false)|LEFTHOOK_EXCLUDE=.|SKIP=.|SKIP_SIMPLE_GIT_HOOKS=1|OVERCOMMIT_DISABLE=.)' skips_hooks=0 exported=0
+no_hooks='^(HUSKY[+]?=0|LEFTHOOK[+]?=(0|false)|SKIP_SIMPLE_GIT_HOOKS[+]?=1|OVERCOMMIT_DISABLED?[+]?=0*[^0]|(HUSKY_SKIP_HOOKS|LEFTHOOK_EXCLUDE|SKIP(_CHECKS|_HOOKS)?)[+]?=.)' skips_hooks=0 exported=0
 # A file that this shell runs itself. Only there an `export` in a text reaches the commands behind it. `git add . && ...` is none.
 sources='(^|[[:space:];&|({\\"'"'"'])(eval[[:space:]][^;&|]*[$`]|(source|\.)[[:space:]]+[^-;&|)>[:space:]])'
 # The file of a hook, and the folder that holds them all.
@@ -4362,12 +4362,13 @@ judge() {
         repeat) k=$((k + 1)) ;;   # how often
         command) [[ ${words[k+1]:-} != -*[vV]* ]] || (( cautious || ! sets )) || break ;;   # it only looks the names up
         export | local | declare | readonly | typeset)   # only names and values follow
-          (( sets == 1 && ! cautious )) || { names=1; [[ ${words[k]} != export ]] || names=2; continue; }
+          (( sets == 1 && ! cautious )) || { names=1; [[ ${words[k]} != export || ${words[k+1]:-} == -*n* ]] || names=2; continue; }
           named=0 out=0; [[ ${words[k]} != export ]] || out=1
           for each in "${words[@]:k+1}"; do
             [[ ! $each =~ $hook_names || ! " ${words[*]} " =~ \ (-[a-zA-Z]*n[a-zA-Z]*|[+][a-z]*x[a-z]*)\  ]] || stays_hooked
             [[ ${words[k]} == export || ! $each =~ ^-[A-Za-z]*n ]] || named=1
             [[ ! $each =~ ^-[A-Za-z]*x ]] || out=1
+            [[ ${words[k]} != export || ! $each =~ ^-[A-Za-z]*n ]] || out=0
             if [[ $follows$adds != 00 && $named == 1 && $each == [A-Za-z_]* ]]; then
               (( adds )) || fill_array "${each%%=*}"
               filled=''; [[ $each != *=* ]] || known "${each#*=}"

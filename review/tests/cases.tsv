@@ -8721,3 +8721,33 @@ allow	feature	find . \( -path ./.git -o -path ./node_modules \) -prune -o -path 
 allow	feature	find . -path '*/hooks/*' -name '*.test.ts' -delete
 allow	feature	find . -type f -name 'use*' -path '*/hooks/*' -exec rm {} +
 allow	feature	find src -name hooks -exec rm -rf {} +
+# More spellings of the switches of the hook managers, and ones that leave the hooks on.
+deny	feature	OVERCOMMIT_DISABLED=1 git commit -m x
+deny	feature	OVERCOMMIT_DISABLED=1 git push origin fix/a
+deny	feature	HUSKY+=0 git commit -m x
+deny	feature	HUSKY+=0 git push origin fix/a
+deny	feature	SKIP+=a git commit -m x
+deny	feature	SKIP+=a git push origin fix/a
+deny	feature	lefthook --colors off uninstall
+deny	feature	overcommit -u
+deny	feature	overcommit -u .
+deny	feature	overcommit --uninst
+deny	feature	bundle exec overcommit -u
+deny	feature	overcommit -f -u
+deny	feature	export HUSKY+=0; git commit -m x
+deny	feature	LEFTHOOK+=0 git commit -m x
+deny	feature	LEFTHOOK+=false git push origin fix/a
+deny	feature	export OVERCOMMIT_DISABLED=1; git commit -m x
+deny	feature	env OVERCOMMIT_DISABLED=1 git commit -m x
+deny	feature	SKIP_HOOKS=RuboCop git commit -m x
+deny	feature	SKIP_CHECKS=all git push origin fix/a
+allow	feature	export -n HUSKY=0; git commit -m x
+allow	feature	export -n SKIP=a; git commit -m x
+allow	feature	OVERCOMMIT_DISABLE=0 git commit -m x
+allow	feature	OVERCOMMIT_DISABLE=0 git push origin fix/a
+allow	feature	export -n SKIP; git commit -m x
+allow	feature	X=0; OVERCOMMIT_DISABLE=$X git commit -m x
+allow	feature	SKIP_CHECKS=1 ./build.sh; git commit -m x
+allow	feature	HUSKY+=1 git commit -m x
+allow	feature	overcommit --install
+allow	feature	lefthook --colors off run pre-commit
