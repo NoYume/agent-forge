@@ -28,7 +28,7 @@ zsh's cut in quotes isn't known	if (i in cut) loose = 1	if (0) loose = 1	pushes	
 the word behind :+ counts for nothing	value=$word; return 0 ;;	value=''; return 0 ;;	hooks	git commit ${CI:+--no-verify} -m x
 a rebase takes --no-verify cut short	--no-verify-s*) ;;	--no-v | --no-ve | --no-ver | --no-veri | --no-verif | --no-verify-s*) ;;	hooks	git rebase --no-verif other
 rebase --exec= isn't read	--ex=* | --exe=* | --exec=*) runs+=	--ex=* | --exe=*) runs+=	hooks	git rebase --exec="git commit --amend --no-verify" other
-a hook's file may go	is_made "$reached" || in_new_clone "$reached" || deny	true || deny	hooks	rm -f .git/hooks/pre-commit; git commit -m x
+a hook's file may go	in_trial "$reached" || deny	true || deny	hooks	rm -f .git/hooks/pre-commit; git commit -m x
 chmod -x counts for nothing	(-[rwXst]*[xX][rwxXst]*([-+=,]|$)|-[ugo]	(-[ugo]	hooks	chmod -x .git/hooks/pre-commit; git commit -m x
 the mode of another file counts for nothing	chmod:--ref*) off=1;	chmod:--ref*) off=0;	hooks	echo x >a; chmod --reference=a .git/hooks/pre-commit; git commit -m x
 where an mv moves to is taken for its last word	(.*)$ ]]; then to_last=0;	(.*)$ ]]; then true;	hooks	mv --target-directory=.. .git/hooks/pre-push; git push origin feature/x
@@ -43,7 +43,7 @@ a switch with += isn't known	no_hooks='^(HUSKY[+]?=0	no_hooks='^(HUSKY=0	hooks	H
 a switch in front of a function is lost	(( ! with )) || switched=1	true	hooks	c() { git commit -m x; }; HUSKY=0 c
 an exported switch isn't kept	[[ $out == 0 || ! $each =~ $no_hooks ]] || skips_hooks=2	true	hooks	export HUSKY=0; git push origin feature/x
 a switch in a file that the command runs itself is lost	! $anywhere =~ $sources ]] || skips_hooks=2	! $anywhere =~ $sources ]] || true	hooks	cat >e.sh <<<'export HUSKY=0'; . ./e.sh; git commit -m x
-a hook's file counts as a part of any clone	in_new_clone "$reached" ||	in_a_clone "$reached" ||	hooks	git clone -q . ../c; rm -f .git/hooks/pre-commit; git commit -m x
+a hook's file counts as a part of any clone	{ in_new_clone "$1"; return; }	{ in_a_clone "$1"; return; }	hooks	git clone -q . ../c; rm -f .git/hooks/pre-commit; git commit -m x
 a repo named by two substitutions isn't known	[[ -n $found ]] && {	false && {	settings	gh api repos/$(cat owner)/$(cat name) -F allow_auto_merge=true
 gh repo isn't read	    repo/* | workflow/* | ruleset/*	    workflow/* | ruleset/*	settings	A=delete; gh repo $A o/r --yes
 the words of a merge aren't read	judge_gh "${raw[@]:k+1}"	: "${raw[@]:k+1}"	merges	gh pr merge 5 -b --auto

@@ -2301,11 +2301,20 @@ folder() {
 # removed those it removes. clones is 1 when it clones a repo, cloned holds the folders of its clones, cloned_on the branch
 # that each is on, cloned_in the chain that each counts in, or nothing, and unsure is 1 when only a run would tell one of
 # those folders. others is 1 once another program has run that may remove files, and skips is the last chain behind a `||`.
-made=('?new') made_on=('') dirs=() removed=() clones=0 cloned=() cloned_on=() cloned_in=() unsure=0 others=0 skips='-'
+# shared holds the worktrees of a repo that the command doesn't make.
+made=('?new') made_on=('') shared=() dirs=() removed=() clones=0 cloned=() cloned_on=() cloned_in=() unsure=0 others=0 skips='-'
 is_made() {
   local path
   for path in "${made[@]}"; do [[ $1/ == "$path"/* ]] && return; done
   return 1
+}
+# Whether the path $1 is in a repo that the command makes, or in a folder of `mktemp`. A worktree of another repo is none: it has the
+# hooks of that one.
+in_trial() {
+  local path own=''
+  for path in "${made[@]}"; do [[ $1/ != "$path"/* || ${#path} -lt ${#own} ]] || own=$path; done
+  [[ -n $own ]] || { in_new_clone "$1"; return; }
+  for path in "${shared[@]}"; do [[ $path != "$own" ]] || return; done
 }
 # The links that the command makes, and the folder of each. met is 1 once a folder lies behind one. The command is then
 # read again with linked=1, as if each `ln` worked, so that a link only adds refusals.
@@ -2445,7 +2454,7 @@ in_new_clone() {
   (( unsure )) && [[ $1 == /*/.git/* && ${1%%/.git/*} != "$here" ]] && ! is_there "${1%%/.git/*}"
 }
 new_repo() { # new_repo <init|add> <folder> <the words after it>
-  local kind=$1 to=$2 path new=0 on=main
+  local kind=$1 to=$2 from=$2 path new=0 on=main
   shift 2
   while (( $# )); do
     case $1 in
@@ -2469,6 +2478,7 @@ new_repo() { # new_repo <init|add> <folder> <the words after it>
   [[ -e $to/.git ]] || new=1
   for path in "${removed[@]}"; do [[ $to/ == "$path"/* || $path == "$to/.git" ]] && new=1; done
   [[ $kind == init && $to != \?* ]] || on=''   # git's hook sees a push from a new worktree, and a `mktemp -d` is for a trial
+  [[ $kind == init ]] || in_trial "$from" || shared+=("$to")
   (( new )) && made+=("$to") made_on+=("$on") looked=$'\001'
 }
 
@@ -3421,7 +3431,7 @@ judge_hooks() {
   for word in "${given[@]}"; do
     if near_hooks "$here/$word" && names_hook "$here/${word%/}" && [[ $word != \$[A-Za-z_{]* ]]; then
       if [[ $word == *[*?[]* ]]; then if [[ $word == */* ]]; then word=${word%/*}; else word=.; fi; fi   # the files of a pattern may not be there yet
-      folder "$here" "$word"; is_made "$reached" || in_new_clone "$reached" || deny "$skipped_hooks When the user wants the hook gone, give them the command."
+      folder "$here" "$word"; in_trial "$reached" || deny "$skipped_hooks When the user wants the hook gone, give them the command."
     fi
   done
 }
