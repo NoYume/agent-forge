@@ -8503,3 +8503,35 @@ allow	feature	mv -- -t .git/hooks/pre-commit
 allow	feature	mv -f /tmp/pre-commit .git/hooks/pre-commit
 allow	feature	mv -S .git/hooks a.txt b.txt
 allow	feature	mv --target-directory=/tmp a.txt b.txt
+# Joined and shortened options of `git init`, and a folder in a variable whose value is known. They read alike.
+deny	feature	git init -qqb main n && cd n && git commit --allow-empty -m x && git push -u origin HEAD
+deny	feature	git init --initial main n && cd n && git commit --allow-empty -m x && git push -u origin HEAD
+deny	feature	git init --i main n && cd n && git commit --allow-empty -m x && git push -u origin HEAD
+deny	feature	git init -b fix/a --no-initial-branch n && cd n && git commit --allow-empty -m x && git push -u origin HEAD
+deny	feature	git init --templ /t n && cd n && git commit --allow-empty -m x && git push -u origin HEAD
+deny	feature	git init --sep /g n && cd n && git commit --allow-empty -m x && git push -u origin HEAD
+deny	feature	git init --obj sha256 n && cd n && git commit --allow-empty -m x && git push -u origin HEAD
+deny	feature	git init --ref-format files n && cd n && git commit --allow-empty -m x && git push -u origin HEAD
+deny	feature	git init --ref files n && cd n && git commit --allow-empty -m x && git push -u origin HEAD
+deny	feature	git init -q -b main "$HOME/n" && cd "$HOME/n" && git commit --allow-empty -m x && git push -u origin HEAD
+deny	feature	git init -qb main "$HOME/n" && cd "$HOME/n" && git commit --allow-empty -m x && git push -u origin HEAD
+deny	feature	git init -qbmain "$HOME/n" && cd "$HOME/n" && git commit --allow-empty -m x && git push -u origin HEAD
+deny	feature	git init --initial-branch=main "$HOME/n" && cd "$HOME/n" && git commit --allow-empty -m x && git push -u origin HEAD
+deny	feature	git init --initial-branch main "$(pwd)/n" && cd "$(pwd)/n" && git commit --allow-empty -m x && git push -u origin HEAD
+deny	feature	git init -qb main "$(pwd)/n" && cd "$(pwd)/n" && git commit --allow-empty -m x && git push -u origin HEAD
+deny	main	git init -q -b main "$HOME/n" && cd "$HOME/n" && git commit --allow-empty -m x && git push -u origin HEAD
+deny	main	git init -qb main "$HOME/n" && cd "$HOME/n" && git commit --allow-empty -m x && git push -u origin HEAD
+allow	feature	git init --initial=fix/a n && cd n && git commit --allow-empty -m x && git push -u origin HEAD
+allow	feature	git init --init=fix/a n && cd n && git commit --allow-empty -m x && git push -u origin HEAD
+allow	main	git init --initial fix/a n && cd n && git commit --allow-empty -m x && git push -u origin HEAD
+allow	main	git init --initial=fix/a n && cd n && git commit --allow-empty -m x && git push -u origin HEAD
+allow	main	git init --i fix/a n && cd n && git commit --allow-empty -m x && git push -u origin HEAD
+allow	main	git init -qqb fix/a n && cd n && git commit --allow-empty -m x && git push -u origin HEAD
+allow	main	git init --ref-format files -b fix/a n && cd n && git commit --allow-empty -m x && git push -u origin HEAD
+allow	main	git init --ref files -b fix/a n && cd n && git commit --allow-empty -m x && git push -u origin HEAD
+allow	main	git init --sep /g -b fix/a n && cd n && git commit --allow-empty -m x && git push -u origin HEAD
+allow	feature	git init -q -b fix/a "$HOME/n" && cd "$HOME/n" && git commit --allow-empty -m x && git push -u origin HEAD
+allow	feature	git init -qb fix/a "$HOME/n" && cd "$HOME/n" && git commit --allow-empty -m x && git push -u origin HEAD
+allow	feature	git init --initial fix/a "$HOME/n" && cd "$HOME/n" && git commit --allow-empty -m x && git push -u origin HEAD
+allow	main	git init -qb fix/a "$HOME/n" && cd "$HOME/n" && git commit --allow-empty -m x && git push -u origin HEAD
+allow	feature	cd "$(mktemp -d)" && git init -qb main && git commit -q --allow-empty -m x && git push -q ../o.git HEAD

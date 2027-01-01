@@ -2449,10 +2449,16 @@ new_repo() { # new_repo <init|add> <folder> <the words after it>
   shift 2
   while (( $# )); do
     case $1 in
-      -qb) on=${2:-}; [[ "${*:2}" == *[\$\`]* ]] || shift ;;   # with such a folder, the branch counts for one too
       -b | --initial-branch) on=${2:-}; shift ;;
-      -b* | -qb* | --initial-branch=*) on=${1#-} on=${on#q} on=${on#b} on=${on#*=} ;;
       -B | --template | --separate-git-dir | --object-format | --reason) shift ;;
+      -b*) on=${1#-b} ;;
+      --i*=*) on=${1#*=} ;;
+      --no-i*) on=main ;;
+      --*=*) ;;
+      # Joined and shortened ones. With a folder that only a run would tell, the value counts for one too.
+      -q*b | --i*) on=${2:-}; [[ "${*:2}" == *[\$\`]* ]] || shift ;;
+      -q*b*) on=${1#*b} ;;
+      --t* | --se* | --o* | --r*) [[ $kind != init || "${*:2}" == *[\$\`]* ]] || shift ;;
       -*) ;;
       *) folder "$to" "$1"; to=$reached; break ;;
     esac
