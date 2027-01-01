@@ -8335,6 +8335,30 @@ deny	feature	cat > env.sh <<'E'{nl}export HUSKY=0{nl}E{nl}. ./env.sh && git push
 deny	feature	source /dev/stdin <<'E'{nl}export HUSKY=0{nl}E{nl}git commit -m x
 deny	feature	cat > env.sh <<'E'{nl}export HUSKY=0{nl}E{nl}eval 'source env.sh'; git commit -m x
 deny	feature	cat > env.sh <<'E'{nl}export HUSKY=0{nl}E{nl}eval "$(cat env.sh)"; git commit -m x
+# A switch in front of a function holds for each command in it, and ends with the call.
+deny	feature	f() { git commit -m x; }; HUSKY=0 f
+deny	feature	deploy() { git commit -m x && git push origin feature/x; }; SKIP=lint deploy
+deny	feature	gc() { git commit "$@"; }; HUSKY=0 gc -m x
+deny	feature	f() { npm ci; git commit -m x; }; FOO=1 LEFTHOOK=0 f a b
+deny	feature	f() { g; }; g() { git commit -m x; }; HUSKY=0 f
+deny	feature	g() { git commit -m x; }; f() { HUSKY=0 g; }; f
+deny	feature	run() { "$@"; }; f() { git commit -m x; }; HUSKY=0 run f
+deny	feature	run() { HUSKY=0 "$@"; }; f() { git commit -m x; }; run f
+deny	feature	f() { bash -c 'git commit -m x'; }; HUSKY=0 f
+deny	feature	f() { git commit -m x; }; if HUSKY=0 f; then echo ok; fi
+deny	feature	f() { git commit -m x; }; (HUSKY=0 f)
+deny	feature	f() { git commit -m x; }; X=0; HUSKY=$X f
+deny	feature	cat > l.sh <<'E'{nl}f() { git commit -m x; }{nl}E{nl}. ./l.sh; HUSKY=0 f
+allow	feature	f() { npm ci; }; HUSKY=0 f; git commit -m x
+allow	feature	f() { git commit -m x; }; HUSKY=0 npm ci; f
+allow	feature	f() { git commit -m x; }; HUSKY=1 f
+allow	feature	f() { git commit -m x; }; SKIP= f
+allow	feature	f() { git commit -m x; }; X=1; HUSKY=$X f
+allow	feature	i() { npm ci; }; f() { HUSKY=0 i; git commit -m x; }; f
+allow	feature	i() { git status; }; HUSKY=0 i; bash -c 'git commit -m x'
+allow	feature	f() { git status; git log; }; HUSKY=0 f
+allow	feature	f() { git commit -m "$1"; }; f HUSKY=0
+allow	feature	f() { git commit -m x; }; env HUSKY=0 f
 deny	feature	HUSKY=0 git rebase origin/dev
 # A function out of a text that the command writes and then runs in its own shell.
 deny	feature	cat > lib.sh <<'EOF'{nl}p() { git push origin "$1"; }{nl}EOF{nl}source lib.sh; p main
