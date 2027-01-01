@@ -987,6 +987,7 @@ ends_in_n='[[:space:]]["'"'"']?-[aeiopqsvz]*n[aeiopqsvz]*([cCFmStu][^)`;|&}]*)?[
 #   other                       from here on a program ran that may remove files, printed once
 #   or <chain>                  this chain stands behind a `||`, so its first command may be skipped
 #   args <words> and back       around the commands of a function's body, which come again where the function is called
+#   with <words>                in front of args: what stands before the name of the function, with the switch of a hook manager in it
 #   changed                     printed first: a shell gets a text of the command that another program has changed
 #   unhooks                     a loop, a sum or a builtin such as `printf -v` gives a variable of the hook another value
 # read_commands <text> <cautious> <reacts> [1]: the switches are arguments, because a function sees the variables of its callers. With
@@ -1225,7 +1226,7 @@ read_commands() {
       if (moves && after == "|") out[++m] = ")"
       if (count > 5000) exit 3
     }
-    if (body[place(program)] != "") { bare = behind(line, program); call(body[place(program)], bare, bare) }
+    if (body[place(program)] != "") { bare = behind(line, program); call(body[place(program)], bare, bare, switches(line, program)) }
     if (line) from_pipe = 0
     if (says) {
       line = substr(line, says); gsub(/\034/, "", line)
@@ -1265,23 +1266,28 @@ read_commands() {
     for (k = 2; k <= n; k++) all = all (word[k] ~ /^[$][{]?[@*](:[1-9])?[}]?$/ ? behind_words(given, word[k] ~ /:/ ? substr(word[k], 5, 1) - 1 : 0) : "\037" word[k])
     return all
   }
-  # args are the words as the call has them, and given the same ones spelled out.
-  function call(bodies, args, given,   k, x, j, n, ends, gone, name, tail, n_th) {
+  # The words of the line in front of the name, or all of them without one, when a switch of a hook manager is among them. env runs no function.
+  function switches(line, name) {
+    if (name != "") line = substr(line, 1, index(line "\037", "\037" name "\037") - 1)
+    return line ~ /\037\034?(HUSKY|LEFTHOOK|SKIP|OVERCOMMIT)[A-Z_]*=/ && line !~ /\037env(\037|$)/ ? line : ""
+  }
+  # args are the words as the call has them, given the same ones spelled out, and front is from switches.
+  function call(bodies, args, given, front,   k, x, j, n, ends, gone, name, tail, n_th) {
     # So that a long script is judged in time.
     if (replayed > 100 && given !~ ("[\037\/:](main|master|dev|" substr(judged_command, 2) "(\037|$)") &&
       tolower(given) !~ /approved|needs-review|graphql|\037(-x|--method|--request|(dis|en)able|repo|label|workflow|variable|secret|ruleset|rs|(ssh|gpg)-key)/) return
-    split("", by_ssh); if (!elements && !adds) gsub(/\034/, "", args); gsub(/\034/, "", given); out[++m] = "args" args; free += 2; n = split(bodies, ends, " ")
+    split("", by_ssh); if (!elements && !adds) gsub(/\034/, "", args); gsub(/\034/, "", given); if (front != "") { out[++m] = "with" front; free++ }; out[++m] = "args" args; free += 2; n = split(bodies, ends, " ")
     for (j = 1; j < n; j += 2) for (k = ends[j]; k <= ends[j + 1]; k++) {
       if (out[k] ~ /^text/) continue
       x = out[k]; if (x ~ /^aside\037/ && ++asides > 1000) continue
       if (k in sure) sub(/^(run|aside)\037/, "&" outer chain ".", x)
-      out[++m] = x; if (x !~ /^(aside\037|unhooks$)/) replayed++; free++
+      out[++m] = x; if (x !~ /^((aside|with)\037|unhooks$)/) replayed++; free++
       if (k in sure) { sure[m] = sure[k]; rest[m] = rest[k] }
       if (k in kept) kept[m]
       # A function that is made below the body which calls it. The limits are for the time.
       if (k in helper) {
         if (body[place(helper[k])] == "") helper[m] = helper[k]
-        else if (deep < 9 && replayed < 1000) { deep++; x = behind(rest[k], helper[k]); call(body[place(helper[k])], x, spelled(x, behind_words(given, gone))); deep-- }
+        else if (deep < 9 && replayed < 1000) { deep++; x = behind(rest[k], helper[k]); call(body[place(helper[k])], x, spelled(x, behind_words(given, gone)), switches(rest[k], helper[k])); deep-- }
       }
       x = rest[k]; sub(/^\037function\037[^\037]+/, "", x); sub(/^(\037(do|then|else|\{))+/, "", x); if (x ~ /^\037shift(\037|$)/) gone += x ~ /^\037shift\037[1-9]$/ ? substr(x, 8) : 1
       # The first of the words that a function hands on may be a function too: `run() { "$@"; }; run push main`.
@@ -1290,7 +1296,7 @@ read_commands() {
         name = substr(behind_words(given, gone + n_th - 1), 2); sub(/\037.*/, "", name)
         if (name != "" && body[place(name)] != "") {
           tail = (x ~ /[$][{]?1[}]?\037?$/ ? "" : "\037${@:" n_th + 1 "}") substr(rest[k], length(x) + (x !~ /\037$/))
-          deep++; call(body[place(name)], tail, spelled(tail, behind_words(given, gone))); deep--
+          deep++; call(body[place(name)], tail, spelled(tail, behind_words(given, gone)), switches(x)); deep--
         }
       }
     }
@@ -4087,7 +4093,7 @@ fill_outer() { if [[ $1 == *\$* ]] && letters "$1" && (( ! cautious && long <= 2
 # Every command in the text $1, or in the lines $2 that read_commands gave for one, and in the text it hands to a shell. The commands
 # of a loop are judged once for each value of its variable. pushed holds the folders that `popd` goes back to, each after a \035.
 judge() {
-  local loose_words commands status line words raw split name named out each whole joined sure sets names runner in_env bare was from_array k within=$chain chain=$chain outer=() first handed switched=$skips_hooks
+  local loose_words commands status line words raw split name named out each whole joined sure sets names runner in_env bare was from_array k within=$chain chain=$chain outer=() first handed switched=$skips_hooks with=0
   local around=${cleared:-0} cleared   # 1 where git starts without the variables of the session
   local far=''   # 1 when the last command is an `ssh` to another machine, for the heredoc that it reads
   local lines=() at given=() values=() loop_at=() loop_name=() loop_next=() loop_end=() loop_from=() loop_full=()
@@ -4110,7 +4116,7 @@ judge() {
       if [[ -n $was ]]; then (( at-- )); chain=$within only_refuses judge '' "${was%$'\n'}"; fi
       continue
     fi
-    [[ ${words[0]:-} == unhooks ]] || (( ! again || (again_words += ${#words[@]} + 3) <= 12000 )) || give_up
+    [[ ${words[0]:-} == unhooks || ${words[0]:-} == with ]] || (( ! again || (again_words += ${#words[@]} + 3) <= 12000 )) || give_up
     case ${words[0]:-} in
       '(') outer+=("$here"$'\036'"$left"$'\036'"$pushed"$'\036'"$cd_in"$'\036'"$cd_from"$'\036'"$cd_gone"$'\036'"$cd_past"$'\036'"$astray"$'\036'$skips_hooks); continue ;;
       ')') IFS=$'\036' read -r here left pushed cd_in cd_from cd_gone cd_past astray skips_hooks <<<"${outer[${#outer[@]}-1]}"; unset "outer[${#outer[@]}-1]"; continue ;;
@@ -4121,7 +4127,8 @@ judge() {
       or) skips=${within:+$within.}${words[1]}; continue ;;
       changed) deny "$changed_text" ;;
       unhooks) stays_hooked; continue ;;
-      args)   # the words of the function around this call wait in callers
+      with) for each in "${words[@]:1}"; do known_aside "${each#"$loose"}"; [[ ! $filled =~ $no_hooks ]] || with=1; done; continue ;;
+      args)   # the words of the function around this call wait in callers, and its switch in switches
         given=()
         for each in "${words[@]:1:${#words[@]}-1}"; do
           if [[ ${each#"$loose"} =~ $all_args ]]; then k=${BASH_REMATCH[4]:-:1} k=${k#:}; given+=("${args[@]:k-1}"); elif [[ -n $each ]]; then
@@ -4132,10 +4139,14 @@ judge() {
             done
           fi
         done
-        callers=("${args[@]}" "${callers[@]}") counts=("${#args[@]}" "${counts[@]}")
+        callers=("${args[@]}" "${callers[@]}") counts=("${#args[@]}" "${counts[@]}") switches=("$switched" "${switches[@]}")
+        (( ! with )) || switched=1
+        with=0
         args=("${given[@]}"); name_args 1; continue ;;
       back)
         args=("${callers[@]:0:counts[0]}") callers=("${callers[@]:counts[0]}") counts=("${counts[@]:1}")
+        switched=${switches[0]} switches=("${switches[@]:1}")
+        (( skips_hooks == 2 )) || skips_hooks=$switched
         name_args "${#counts[@]}"; continue ;;
       *) continue ;;
     esac
@@ -4466,7 +4477,7 @@ only_sets() {
 }
 # The words that a function is called with, and those of the functions around it: name_args sets $1 to $9 to them, or, with
 # a 0, to nothing that is known.
-args=() callers=() counts=()
+args=() callers=() counts=() switches=()
 # Whether the words $@ end in a `gh run watch`, which only reads.
 only_watches() {
   local IFS=$'\037' repo=$'(\037(-R\037?|--repo[\037=])[^\037]+)*'
