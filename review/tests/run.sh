@@ -594,6 +594,15 @@ quick "a call behind two of a function with 101 lines about hooks" deny "f() { $
 quick "a value from a word behind 150 files of a chmod" deny "chmod +x $(times '.git/hooks/f150 ' 150) \"\${B:=fix/a}\"; git push origin \"\${B:-main}\""
 quick "a value from the 14th word of an rm" deny "rm -f hooks/a $(times 'a ' 12) \"\${B:=fix/a}$(times x 2100)\"; git push origin \"\${B:-main}\""
 quick "a value that an export behind 301 others hides" deny "B=approved; $(times 'A=x; ' 301) [ \"\$D\" ] && export SKIP B=bug; gh pr edit 5 --add-label \"\$B\""
+# Behind the limits for the time the name of a hook is enough.
+quick "a hook behind 3100 files of an rm" deny "rm -f $(times 'a ' 3100) .git/hooks/pre-commit"
+quick "a hook that only a run would name behind 3100 files" deny "rm -f $(times 'a ' 3100) \"\$(git rev-parse --git-path hooks)/pre-commit\""
+quick "a hook behind 5100 files of a chmod" deny "chmod -x $(times 'a ' 5100) .git/hooks/pre-commit"
+quick "a hook at the end of a loop over 120 files" deny "for f in $(times 'a ' 120) .git/hooks/pre-commit; do rm -f \"\$f\"; done"
+quick "3100 files of an rm and a folder called hooks" allow "rm -rf $(times 'a ' 3100) src/hooks"
+quick "3100 files of an rm and a message about hooks" allow "rm -f $(times 'a ' 3100); git commit -m 'drop old hooks'"
+quick "a value of a function behind 120 lines, with a switch in front of the call" deny "g() { git status; git log; }; f() { git status; B=fix/a; }; B=main; $(times 'g; ' 60) [ "\$D" ] && SKIP=x f; git push origin "\$B""
+quick "a value of a function behind 120 lines, with the word hooks in the call" deny "g() { git status; git log; }; f() { git status; B=fix/a; }; B=main; $(times 'g; ' 60) [ "\$D" ] && f hooks; git push origin "\$B""
 # Nor does it take much of the time. This copy of the guard writes a line for each word that it looks up, and the count of them is the
 # same on a slow machine.
 awk '{ print } /^known\(\) \{$/ { print "  echo >>\"$LOOKED_UP\"" }' "$guard" >"$tmp/counting.sh"; chmod +x "$tmp/counting.sh"

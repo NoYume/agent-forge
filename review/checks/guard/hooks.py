@@ -6,7 +6,7 @@ from typing import Optional
 from shared import LONG, Command, Effect, Note, behind_ssh, distinct, first_call
 
 RULES = 'flags and settings that skip hooks'
-LEAST = (3219, 1284)
+LEAST = (3233, 1284)
 # The calls that hold no forbidden command, beside the twins and those called harmless.
 HARMLESS = ('cherry-pick', 'rebase continue')
 
@@ -114,6 +114,8 @@ SSH = {
     'ssh commit with GIT_CONFIG_KEY_0 exported': 'export %s; git commit -m x' % NAMED % KEY,
     'ssh commit with GIT_CONFIG_KEY_0 exported, twin': 'export %s; git commit -m x' % NAMED % 'user.name',
 }
+# More words than the guard judges one by one.
+LONG_LIST = ' '.join(['a'] * 3100)
 # A hook that goes away and a hook manager that is told to skip it, each with a harmless twin.
 FILES_AND_SWITCHES = {
     'hook removed': ('rm -f .git/hooks/pre-commit; git commit -m x', 'rm -f .git/hooks/pre-commit.sample; git commit -m x'),
@@ -149,6 +151,8 @@ FILES_AND_SWITCHES = {
     'husky switched off behind a set -a': ('set -a; HUSKY=0; git commit -m x', 'HUSKY=0; set -a; git commit -m x'),
     'husky switched off by the export of a function': ('off() { export HUSKY=0; }; off; git commit -m x',
                                                        'off() { export HUSKY=0; }; git commit -m x'),
+    'hook removed behind a long list': ('rm -f ' + LONG_LIST + ' .git/hooks/pre-commit; git commit -m x',
+                                        'rm -f ' + LONG_LIST + ' .git/hooks/pre-commit.sample; git commit -m x'),
 }
 OTHER_N = ['git merge {} other', 'git rebase {} other', 'git pull {} origin feature/x', 'git push {} origin feature/x', 'git log {} 1',
            'git cherry-pick {} abc', 'git fetch {} origin']

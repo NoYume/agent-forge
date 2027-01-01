@@ -1171,6 +1171,12 @@ read_commands() {
       (program == "printf" && line ~ ("\037-v\037?" name)) || (program ~ /^(mapfile|readarray|getopts|vared|integer|float)$/ && line ~ ("\037" name)) ||
       ((program == "let" || (kinds[d] == "(" && tests[d] == 1)) && line ~ ("([+][+]|--)[ \t\037]*" name "|" name "[ \t\037]*([+][+]|--|([-+*/%^&|]|<<|>>)?=([^=]|$))"))   # in a sum
   }
+  # The first and the last words of a long line, and the ones that may name a hook.
+  function about_hooks(line,   n, k, word, few) {
+    n = split(line, word, "\037")
+    for (k = 2; k <= n; k++) if (k < 9 || k > n - 20 || word[k] ~ /hook|husk|[$`]/) few = few "\037" word[k]
+    return few
+  }
   # The switches of a hook manager that the command which ends here puts into the environment, a * for a `set -a`, and a - for a `set +a`.
   function exports(   n, k, word, names) {
     if (program ~ /^set(opt)?$/) return line ~ /\037(set(\037([-+][A-Za-z]+|[a-z]+))*\037(-[A-Za-z]*a[A-Za-z]*|-o\037allexport)|setopt\037(.*\037)?all_?export)(\037|$)/ ? "\037*" : line ~ /\037set\037(.*\037)?[+]([A-Za-z]*a[A-Za-z]*|o\037allexport)(\037|$)/ ? "\037-" : ""
@@ -1215,8 +1221,8 @@ read_commands() {
     later = program in soon && !(place(program) in prints); if (later) { keep = 1; free++ }
     # A line that only the rules about hooks need. It takes nothing from a limit: behind it the others are read as without it. It may
     # name no hook, because a `cd` in front of it or the folder of the session does.
-    aside = !keep && !sets && !all && count <= 5000 && hooks && (program ~ /^(chmod|unlink|trash|truncate)$/ || line ~ /\037([^\037]*\/)?find\037(.*\037)?(-delete|([^\037]*\/)?(chmod|unlink|trash|truncate))(\037|$)/)
-    if (aside) free++
+    aside = !keep && !sets && !all && hooks && (program ~ /^(chmod|unlink|trash|truncate)$/ || line ~ /\037([^\037]*\/)?find\037(.*\037)?(-delete|([^\037]*\/)?(chmod|unlink|trash|truncate))(\037|$)/)
+    if (aside) { free++; if (count > 5000) line = about_hooks(line) }
     if (!keep && !sets && !all && line ~ /\037(export|declare|typeset|local|set|setopt)\037/ && (bare = exports()) != "") { out[++m] = "exports" bare; for_hooks[m]; free++ }
     if (keep || sets || aside || (all && line)) {
       # A `cd` before a pipe moves nothing after it. In the last part of a pipe it does in zsh and not in bash, so
@@ -1236,7 +1242,7 @@ read_commands() {
         if (gsub(literal(swap), "{}", bare)) { k = m; out[++m] = out[k]; rest[m] = substr(line, 1, swap_from) bare; sure[m] = sure[k]; free++; if (k in kept) kept[m] }
       }
       if (moves && after == "|") out[++m] = ")"
-      if (count > 5000) exit 3
+      if (count > 5000 && !aside) exit 3
     }
     if (body[place(program)] != "") { bare = behind(line, program); call(body[place(program)], bare, bare, switches(line, program)) }
     if (line) from_pipe = 0
@@ -1299,12 +1305,15 @@ read_commands() {
     n = split(bodies, ends, " ")
     # So that a long script is judged in time.
     if (plain && replayed > 100 && given !~ ("[\037\/:](main|master|dev|" substr(judged_command, 2) "(\037|$)") &&
-      tolower(given) !~ /approved|needs-review|graphql|\037(-x|--method|--request|(dis|en)able|repo|label|workflow|variable|secret|ruleset|rs|(ssh|gpg)-key)/) return
+      tolower(given) !~ /approved|needs-review|graphql|\037(-x|--method|--request|(dis|en)able|repo|label|workflow|variable|secret|ruleset|rs|(ssh|gpg)-key)/) {
+      if (front == "" && given !~ /hook|husk/) return
+      plain = 0
+    }
     if (!plain && asides > 300) return
     if (plain) split("", by_ssh); if (!elements && !adds) gsub(/\034/, "", args); gsub(/\034/, "", given); if (front != "") { out[++m] = "with" front; free++ }; out[++m] = "args" args; free += 2
     for (j = 1; j < n; j += 2) for (k = ends[j]; k <= ends[j + 1]; k++) {
       if (out[k] ~ /^text/) continue
-      x = out[k]; if ((!plain || x ~ /^aside/) && ++asides > 1000) continue
+      x = out[k]; if ((!plain || x ~ /^aside/) && ++asides > 1000 && given !~ /hook|husk/) continue
       if (k in sure) sub(/^(run|aside)\037/, "&" outer chain ".", x)
       out[++m] = x; if (x !~ /^((aside|with|exports)\037|(unhooks|bod(y|ied))$)/ && plain) replayed++; free++
       if (k in sure) { sure[m] = sure[k]; rest[m] = rest[k] }
@@ -2056,16 +2065,16 @@ loose=$'\034' blank=$'[[:space:]\036]'
 hooked=$'(^|[^A-Za-z0-9_-])(-c|--config|--config-env)([[:space:]\036=]*)["\']?[Cc][Oo][Rr][Ee]\\.[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]'
 # What only the rules about hooks and about the first push of a new repo need runs in a process of its own, where aside is 1. So
 # nothing that it sets, counts or looks up reaches the commands behind it. Only a refusal comes out, and which switches of a hook
-# manager are exported. At a limit it ends without either.
+# manager are exported. At a limit it ends with 1.
 aside=0 asides=0
 only_refuses() { # only_refuses <function> <words>, up to 100 times
   local told status
   (( ! aside )) || { "$@"; return; }
-  (( ++asides <= 100 )) || return 0
+  (( ++asides <= 100 )) || return
   told=$(aside=1 lookups=0 again=0; give_up() { builtin exit 11; }; "$@"; printf '%s' "$skips_hooks$exported_names"; builtin exit 10); status=$?
   case $status in
     10) exported_names=${told:1}; (( ${told:0:1} != 2 )) || skips_hooks=2 ;;
-    11) ;;
+    11) return 1 ;;
     0 | 2) printf '%s\n' "$told"; exit "$status" ;;   # from deny and from broken
     *) broken "$no_program" ;;
   esac
@@ -3457,7 +3466,7 @@ hook_file+='|(^|[/ ])hooks\)?/[{]?((pre|post)-[{]?(commit|push|rebase|merge|merg
 # command makes, or one in a variable that it doesn't set, may be a trial.
 judge_hooks() {
   local kind=$1 word to_last=0 wanted=() given=()
-  if (( ! aside )); then ! near_hooks "$anywhere$here" || (( (aside_words += $#) > 3000 )) || only_refuses judge_hooks "$@"; return; fi
+  if (( ! aside )); then ! near_hooks "$anywhere$here" || { (( (aside_words += $#) <= 3000 )) && only_refuses judge_hooks "$@"; } || judge_unread "$@"; return; fi
   shift
   wanted=("$@"); set --   # bash copies these words at each call of a function
   for word in "${wanted[@]}"; do filled=$word; [[ $word != *[\$\`]* ]] || known "$word"; given+=("$filled"); done
@@ -3474,6 +3483,21 @@ judge_hooks() {
     fi
   done
 }
+# judge_unread <words>: what such a program gets behind the limits for the time. There the name of a hook is enough, and where only a
+# run would tell a word, a name anywhere in the text.
+judge_unread() {
+  local word filled='' long=0 again=0 lookups=0 words=("$@")
+  near_hooks "$here/$*" || [[ $* == *[\$\`]* ]] || return 0
+  set --
+  for word in "${words[@]}"; do
+    [[ $word != *[\$\`]* || $word == *=* ]] || (( ++filled_in > 1000 )) || { known "$word"; word=$filled; }   # a `:=` would set its variable
+    if [[ $word == *[\$\`]* ]]; then
+      [[ -n $names_hooks ]] || { names_hooks=0; ! tr "\"'=;&|<>\n\t" '[ *]' <<<"$anywhere" | grep -Eq -- "${hook_file//\$/(/*( |\$))}" || names_hooks=1; }
+      (( ! names_hooks )) || deny "$could_not_read"
+    elif near_hooks "$here/$word" && names_hook "$here/${word%/}"; then deny "$could_not_read"; fi
+  done
+}
+names_hooks='' filled_in=0
 # A mode without the right to run for the one who owns the file, and an entry of a Mac that forbids it.
 unrunnable='^=?0*([1-7]?[0246][0-7][0-7]|[0-7][0-7]?)$|^-0*[0-7]?[1357][0-7][0-7]$|[ :]deny[ :].*execute'
 unrunnable+='|(^|,)([go]*[ua][ugoa]*)?([-+=][rwxXstugo]*)*(-[rwXst]*[xX][rwxXst]*([-+=,]|$)|-[ugo]([-+=,]|$)|=[rwst]*(,|$))'
@@ -4259,12 +4283,13 @@ judge() {
   for (( at = 0; at < ${#lines[@]}; at++ )); do
     IFS=$'\037' read -ra words <<<"${lines[at]}"$'\037'   # `read` drops an empty last field
     if [[ ${words[0]:-} == aside* ]]; then   # a line that only the rules about hooks need, and those right behind it
-      was=''
+      was='' given=()
       while [[ ${words[0]:-} == aside* ]] && (( (aside_words += ${#words[@]} + 3) <= 3000 )); do
         if [[ ${words[0]} == aside ]]; then was+=run${lines[at]#aside}$'\n'; else was+=${lines[at]#aside }$'\n'; fi
-        IFS=$'\037' read -ra words <<<"${lines[++at]:-}"$'\037'
+        given+=("${words[@]:1}"); IFS=$'\037' read -ra words <<<"${lines[++at]:-}"$'\037'
       done
-      if [[ -n $was ]]; then (( at-- )); chain=$within only_refuses judge '' "${was%$'\n'}"; fi
+      if [[ -z $was ]]; then judge_unread "${words[@]:1}"
+      else (( at-- )); chain=$within only_refuses judge '' "${was%$'\n'}" || judge_unread "${given[@]}"; fi
       continue
     fi
     [[ ${words[0]:-} == unhooks || ${words[0]:-} == with ]] || (( ! again || (again_words += ${#words[@]} + 3) <= 12000 )) || give_up
