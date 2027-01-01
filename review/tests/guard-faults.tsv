@@ -44,7 +44,7 @@ a line with a find that deletes isn't kept	(-delete|([^\037]*\/)?(chmod	(([^\037
 a find from the top doesn't reach the hooks	root=${word%/}/.git holds=1	true	hooks	find . -path '*/hooks/*' -type f -delete; git commit -m x
 braces in the name of a hook aren't worked out	cut_word "$loose$word"; else given+=("$word"); fi	given+=("$word"); else given+=("$word"); fi	hooks	mv .git/hooks{,.bak}; git commit -m x
 a pattern stands for no folder of the hooks	( $each == .* && $part != .* ) ]] || part=$each	( $each == .* && $part != .* ) ]] || true	hooks	rm -rf .git/hook*; git commit -m x
-a hook manager's switch isn't known	[[ ! $filled =~ $no_hooks ]] || skips_hooks=$((	true || skips_hooks=$((	hooks	HUSKY=0 git commit -m x
+a hook manager's switch isn't known	if turns_off "$filled"; then	if false; then	hooks	HUSKY=0 git commit -m x
 a switch with += isn't known	no_hooks='^(HUSKY[+]?=0	no_hooks='^(HUSKY=0	hooks	HUSKY+=0 git commit -m x
 a switch in front of a function is lost	(( ! with )) || switched=1	true	hooks	c() { git commit -m x; }; HUSKY=0 c
 an exported switch isn't kept	is_exported "${each%%[+=]*}"; } || export_name "$each"	is_exported "${each%%[+=]*}"; } || true	hooks	export HUSKY=0; git push origin feature/x
