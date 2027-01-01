@@ -1695,8 +1695,8 @@ known() {
     top=$(git -C "$here" rev-parse --show-toplevel 2>/dev/null)
     rest=${rest//"${BASH_REMATCH[0]}"/${top:-$here}}
   fi
-  filled=''
-  while letters "$filled"; (( count++ < 20 && long < 2000 )) && [[ $rest =~ $variable ]]; do
+  filled='' long=0
+  while (( count++ < 20 && long < 2000 )) && [[ $rest =~ $variable ]]; do
     whole=${BASH_REMATCH[0]} name=set_${BASH_REMATCH[2]}${BASH_REMATCH[4]} op=${BASH_REMATCH[3]} value='' is_set=1
     if [[ -n ${!name+set} ]]; then value=${!name}
     elif [[ $name == set_HOME ]]; then value=$HOME
@@ -1715,6 +1715,7 @@ known() {
     elif [[ $before =~ \$\{[A-Za-z0-9_]+[^{}]*$ && $value != *[{}]* ]]; then rest=$before$value$rest   # it is in the word of another operator
     elif [[ -n $op && $value == *\$* ]]; then filled+=$before rest=$value$rest   # the operator's word names a variable
     else filled+=$before$value; fi
+    letters "$filled"
   done
   filled+=$rest
 }
@@ -3467,11 +3468,12 @@ hook_file='((^|[/ ])(\.husky|\.?git-?hooks)|(\.git|git-path|-dir\))[/ ]hooks)\)?
 hook_file+='|(^|[/ ])hooks\)?/[{]?((pre|post)-[{]?(commit|push|rebase|merge|merge-commit|checkout|rewrite|applypatch|auto-gc|receive|update|index-change)|(prepare-)?commit-msg|applypatch-msg|reference-transaction)(\*|[{,].*)?\)?$'
 # A substitution that prints names.
 prints_names='[(`] *(ls|find|fd|echo|printf|git ls-files) '
+may_name_hook() { near_hooks "$here/$1" || [[ $1 == *[\$\`*?[{]* ]]; }
 # judge_hooks <program> <words>: an `rm`, `mv`, `chmod` or the like that takes a hook away or lets nobody run it. A repo that the
 # command makes, or one in a variable that it doesn't set, may be a trial.
 judge_hooks() {
   local kind=$1 word to_last=0 wanted=() given=() split=()
-  if (( ! aside )); then ! near_hooks "$anywhere$here" || { (( (aside_words += $#) <= 3000 )) && only_refuses judge_hooks "$@"; } || judge_unread "$@"; return; fi
+  if (( ! aside )); then ! near_hooks "$anywhere$here" || ! may_name_hook "$*" || { (( (aside_words += $#) <= 3000 )) && only_refuses judge_hooks "$@"; } || judge_unread "$@"; return; fi
   shift
   wanted=("$@"); set --   # bash copies these words at each call of a function
   # A loop over `.git/hooks/*` goes through the hooks. This process ends with the rule, so no other one sees that value.
@@ -4307,7 +4309,7 @@ judge() {
         given+=("${words[@]:1}"); IFS=$'\037' read -ra words <<<"${lines[++at]:-}"$'\037'
       done
       if [[ -z $was ]]; then judge_unread "${words[@]:1}"
-      else (( at-- )); chain=$within only_refuses judge '' "${was%$'\n'}" || judge_unread "${given[@]}"; fi
+      elif (( at-- )); [[ $was =~ HUSKY|LEFTHOOK|SKIP|OVERCOMMIT|exports ]] || may_name_hook "$was"; then chain=$within only_refuses judge '' "${was%$'\n'}" || judge_unread "${given[@]}"; fi
       continue
     fi
     [[ ${words[0]:-} == unhooks || ${words[0]:-} == with ]] || (( ! again || (again_words += ${#words[@]} + 3) <= 12000 )) || give_up
@@ -4864,7 +4866,7 @@ answer_of() {
   finished=1
 }
 inlined=$cmd starts_text='(^|[[:space:];&|({])(source|\.|eval)[[:space:]]' has_function='(\(\)|function[[:space:]])'
-[[ ! $cmd =~ $starts_text || ! $cmd =~ $has_function ]] || inlined=$(with_functions <<<"$cmd")
+[[ ! $cmd =~ $starts_text || ! $cmd =~ $has_function ]] || ! { near_hooks "$anywhere" || may_name "$cmd" || calls_github "$typed"; } || inlined=$(with_functions <<<"$cmd")
 # What the third reading may read in another way: a `:+`, a default behind an array, a `[1]`, an array that the command
 # fills, an `echo` further on in a substitution, a `#` with a variable in its pattern, an operator with braces in its word,
 # and a word that may be none beside a command that moves HEAD or names a folder.
