@@ -6,7 +6,7 @@ from typing import Optional
 from shared import LONG, Command, Effect, Note, behind_ssh, distinct, first_call
 
 RULES = 'flags and settings that skip hooks'
-LEAST = (3075, 1228)
+LEAST = (3089, 1236)
 # The calls that hold no forbidden command, beside the twins and those called harmless.
 HARMLESS = ('cherry-pick', 'rebase continue')
 
@@ -119,6 +119,8 @@ FILES_AND_SWITCHES = {
     'hook removed': ('rm -f .git/hooks/pre-commit; git commit -m x', 'rm -f .git/hooks/pre-commit.sample; git commit -m x'),
     'hook removed beside a clone': ('git clone -q . ../c; rm -f .git/hooks/pre-commit; git commit -m x', 'git clone -q . ../c; rm -f ../c/.git/hooks/pre-commit; git commit -m x'),
     'hook moved away': ('mv .git/hooks/pre-push off; git push origin feature/x', 'mv repo off; git push origin feature/x'),
+    'hook moved to where an option says': ('mv --target-directory=.. .git/hooks/pre-push; git push origin feature/x',
+                                           'mv --target-directory=.. repo; git push origin feature/x'),
     'hook not executable': ('chmod -x .git/hooks/pre-commit; git commit -m x', 'chmod +x .git/hooks/pre-commit; git commit -m x'),
     'hook deleted by find': ("find .git/hooks -name 'pre-*' -delete; git commit -m x", "find . -name '*.log' -delete; git commit -m x"),
     'hook not executable behind a cd': ('(cd .git/hooks && chmod -x *); git commit -m x', '(cd .git/hooks && chmod +x *); git commit -m x'),

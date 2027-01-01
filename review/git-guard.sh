@@ -3401,24 +3401,47 @@ hook_file+='|(^|[/ ])hooks\)?/[{]?((pre|post)-[{]?(commit|push|rebase|merge|merg
 # judge_hooks <program> <words>: an `rm`, `mv`, `chmod` or the like that takes a hook away or lets nobody run it. A repo that the
 # command makes, or one in a variable that it doesn't set, may be a trial.
 judge_hooks() {
-  local kind=$1 word off=1 given=()
+  local kind=$1 word off=1 to_last=0 wanted=() given=()
   if (( ! aside )); then ! near_hooks "$anywhere$here" || (( (aside_words += $#) > 3000 )) || only_refuses judge_hooks "$@"; return; fi
   shift
   [[ $kind != find || ${1:-} == [!-]* ]] || set -- . "$@"   # without a folder it takes this one
   [[ $kind != find || ( " $* " == *' -delete '* && ! "${*:2}" =~ ^(-type f )?-name\ \*\.sample\ -delete$ ) ]] || return 0
   if [[ $kind == chmod ]]; then off=0; for word; do [[ ! $word =~ ^0*([1-7]?[0246][0-7][0-7]|[0-7][0-7]?)$|(^|,)([ugoa]*-[rwst]*x|([go]*[ua][ugoa]*)?=[rw]*(,|$)) ]] || off=1; done; fi
   (( off )) || return 0
-  for word; do
-    filled=$word; [[ $word != *[\$\`]* ]] || known "$word"
-    if [[ $filled == *\{*,*\}* ]]; then [[ $filled != *[\$\`]* ]] || given+=("$filled"); cut_word "$loose$filled"; else given+=("$filled"); fi
+  wanted=("$@"); set --   # bash copies these words at each call of a function
+  for word in "${wanted[@]}"; do filled=$word; [[ $word != *[\$\`]* ]] || known "$word"; given+=("$filled"); done
+  takes_away "$kind" "${given[@]}"
+  wanted=("${given[@]}") given=()
+  for word in "${wanted[@]}"; do
+    if [[ $word == *\{*,*\}* ]]; then [[ $word != *[\$\`]* ]] || given+=("$word"); cut_word "$loose$word"; else given+=("$word"); fi
   done
-  [[ $kind != mv || ${#given[@]} == 0 || " $*" == *' -t'* ]] || unset "given[${#given[@]}-1]"   # where it goes
-  set --   # bash copies these words at each call of a function
+  (( ! to_last || ! ${#given[@]} )) || unset "given[${#given[@]}-1]"   # where it goes
   for word in "${given[@]}"; do
     if near_hooks "$here/$word" && names_hook "$here/${word%/}" && [[ $word != \$[A-Za-z_{]* ]]; then
       if [[ $word == *[*?[]* ]]; then if [[ $word == */* ]]; then word=${word%/*}; else word=.; fi; fi   # the files of a pattern may not be there yet
       folder "$here" "$word"; is_made "$reached" || in_new_clone "$reached" || deny "$skipped_hooks When the user wants the hook gone, give them the command."
     fi
+  done
+}
+# takes_away <program> <words>: puts in given the words that name what such a program takes away, without the values of its options. Sets
+# to_last when the last of them only says where the others go.
+takes_away() {
+  local kind=$1 word ended=0 next=0
+  shift
+  given=() to_last=0
+  [[ $kind != mv ]] || to_last=1
+  for word; do
+    if (( next )); then next=0; continue; fi   # the value of the option in front of it
+    if (( ! ended )); then
+      case $kind:$word in
+        *:--) ended=1; continue ;;
+        mv:-*)   # as touch_folders reads them
+          if [[ $word =~ ^(-[^St-]*t|--t[a-z-]*)(.*)$ ]]; then to_last=0; [[ -n ${BASH_REMATCH[2]} ]] || next=1
+          elif [[ $word =~ ^(-[^St-]*S|--su[a-z]*)$ ]]; then next=1; fi
+          continue ;;
+      esac
+    fi
+    given+=("$word")
   done
 }
 # Whether the path $1 is such a file or folder, also with a `.`, a `..` or a second `/` in it, or when a pattern in it can stand for one.
