@@ -6,7 +6,7 @@ from typing import Optional
 from shared import LONG, Command, Effect, Note, behind_ssh, distinct, first_call
 
 RULES = 'flags and settings that skip hooks'
-LEAST = (3003, 1188)
+LEAST = (3032, 1204)
 # The calls that hold no forbidden command, beside the twins and those called harmless.
 HARMLESS = ('cherry-pick', 'rebase continue')
 
@@ -124,6 +124,8 @@ FILES_AND_SWITCHES = {
     'hook not executable behind a cd': ('(cd .git/hooks && chmod -x *); git commit -m x', '(cd .git/hooks && chmod +x *); git commit -m x'),
     'hook deleted by find behind a cd': ('(cd .git/hooks && find . -type f -delete); git commit -m x',
                                          "(cd .git/hooks && find . -name '*.sample' -delete); git commit -m x"),
+    'folder of the hooks moved by braces': ('mv .git/hooks{,.bak}; git commit -m x', 'cp -r .git/hooks{,.bak}; git commit -m x'),
+    'folder of the hooks removed by a pattern': ('rm -rf .git/hook*; git commit -m x', 'rm -rf .git/log*; git commit -m x'),
     'husky switched off': ('HUSKY=0 git commit -m x', 'HUSKY=1 git commit -m x'),
     'husky switched off by export': ('export HUSKY=0; git push origin feature/x', 'export HUSKY=1; git push origin feature/x'),
 }

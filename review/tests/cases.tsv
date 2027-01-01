@@ -8277,6 +8277,43 @@ allow	feature	git init -q n && cd n/.git/hooks && chmod -x *
 allow	feature	git init -q n && cd n/.git/hooks && rm *
 allow	feature	git clone -q u/r c && cd c/.git/hooks && chmod -x *
 allow	feature	git -C src/hooks rm old.ts
+# A pattern or braces in the name of the folder, or of a file in it.
+deny	feature	mv .git/hooks{,.bak}; git commit -m x
+deny	feature	mv .husky{,.off}
+deny	feature	mv .git/{hooks,hooks.bak}
+deny	feature	rm -rf .git/{hooks,info}
+deny	feature	rm -rf {dist,.git/hooks}
+deny	feature	rm -rf .{husky,cache}
+deny	feature	rm -rf .git/hooks*
+deny	feature	rm -rf .git/h*
+deny	feature	rm -rf .husk*
+deny	feature	rm .git/hook?/pre-commit
+deny	feature	rm -f .git/hooks*/*
+deny	feature	rm .git/hooks/[a-z]*
+deny	feature	chmod -R -x .git/hooks*
+deny	feature	chmod -x .git/{hooks,info}/*
+deny	feature	find .git/hooks* -type f -delete
+deny	feature	git rm -r .husky*
+deny	feature	cd .git && mv hooks{,.bak}
+deny	feature	rm -rf "$(git rev-parse --git-dir)"/{hooks,info}
+deny	feature	rm hooks/{pre,post}-commit
+deny	feature	rm hooks/{lib.sh,pre-push}
+deny	feature	rm hooks/pre-commit*
+allow	feature	mv .git/hooks{.bak,}
+allow	feature	mv .husky{.off,}
+allow	feature	mv .git/hooks/pre-commit{.off,}
+allow	feature	cp -r .git/hooks{,.bak}
+allow	feature	mkdir -p .git/{hooks,info}
+allow	feature	chmod +x .husky/{pre-commit,pre-push}
+allow	feature	rm -rf .git/hooks{.bak,.old}
+allow	feature	rm -rf .git/hooks.bak*
+allow	feature	rm -rf src/{hooks,utils}
+allow	feature	rm -rf src/hooks*
+allow	feature	mv src/hooks{,.bak}
+allow	feature	rm -f hooks/*
+allow	feature	git init -q n && rm -rf n/.git/hooks*
+allow	feature	git init -q n && rm -rf n/.git/{hooks,info}
+allow	feature	git clone -q u/r c && cd c && rm -rf .husk*
 deny	feature	HUSKY=0 git rebase origin/dev
 # A function out of a text that the command writes and then runs in its own shell.
 deny	feature	cat > lib.sh <<'EOF'{nl}p() { git push origin "$1"; }{nl}EOF{nl}source lib.sh; p main
