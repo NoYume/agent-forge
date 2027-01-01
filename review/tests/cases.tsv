@@ -8799,3 +8799,66 @@ allow	feature	rm -rf src/hooks/ && git commit -am x
 allow	feature	find src/hooks/ -name '*.orig' -delete
 allow	feature/.git	ls hooks/
 allow	feature/.git	rm -f hooks.txt
+# A switch that gets its value behind the `export` of its name, or behind a `set -a`.
+deny	feature	export HUSKY; HUSKY=0; git commit -m x
+deny	feature	export LEFTHOOK=1; LEFTHOOK=0; git push origin feature/x
+deny	feature	declare -x HUSKY; HUSKY=0; git commit -m x
+deny	feature	set -a; HUSKY=0; git commit -m x
+deny	feature	set -ea; HUSKY=0; git commit -m x
+deny	feature	set -e -a; HUSKY=0; git commit -m x
+deny	feature	set -euo pipefail -a; HUSKY=0; git commit -m x
+deny	feature	set -o allexport; HUSKY=0; git commit -m x
+deny	feature	setopt allexport; HUSKY=0; git commit -m x
+deny	feature	typeset -gx SKIP; SKIP=lint; git commit -m x
+deny	feature	export HUSKY{nl}HUSKY=0{nl}git commit -m x
+deny	feature	export HUSKY && HUSKY=0 && git commit -m x
+deny	feature	export HUSKY=1 LEFTHOOK=1; HUSKY=0 LEFTHOOK=0; git commit -m x
+deny	feature	export HUSKY=1; X=0; HUSKY=$X; git commit -m x
+deny	feature	export HUSKY; X=1 HUSKY=0 Y=2; git commit -m x
+deny	feature	export HUSKY=1; if true; then HUSKY=0; fi; git commit -m x
+deny	feature	export HUSKY=1; declare HUSKY=0; git commit -m x
+deny	feature	export HUSKY=1; readonly HUSKY=0; git commit -m x
+deny	feature	HUSKY=0; declare -x HUSKY; git commit -m x
+deny	feature	set -a; HUSKY=1; set +a; HUSKY=0; git commit -m x
+deny	feature	export HUSKY; eval 'HUSKY=0'; git commit -m x
+deny	feature	f() { export HUSKY; }; f; HUSKY=0; git commit -m x
+deny	feature	export HUSKY=1; (HUSKY=0; git commit -m x)
+deny	feature	export HUSKY; f() { HUSKY=0; git commit -m x; }; f
+deny	feature	set -a; declare HUSKY=0; git commit -m x
+deny	feature	ci() { export HUSKY; }; ci; HUSKY=0; git commit -m x
+deny	feature	ci() { set -a; }; ci; HUSKY=0; git commit -m x
+deny	feature	export HUSKY; echo HUSKY=0 > .env; . ./.env; git commit -m x
+deny	feature	SKIP=eslint; declare -x SKIP; git commit -m x
+deny	feature	SKIP=eslint; typeset -x SKIP; git commit -m x
+deny	feature	export HUSKY=${HUSKY:-0}; git commit -m x
+deny	feature	set -a{nl}SKIP=lint{nl}git commit -m x
+deny	feature	X=0; declare -x LEFTHOOK=$X; git push origin feature/x
+deny	feature	f() { export HUSKY=$1; git commit -m x; }; f 0
+deny	feature	for v in 0; do export HUSKY=$v; git commit -m x; done
+deny	feature	export LEFTHOOK=${LEFTHOOK:-0}; git push origin feature/x
+deny	feature	export HUSKY=$(echo 0); git commit -m x
+deny	feature	f() { declare -gx HUSKY; HUSKY=0; git commit -m x; }; f
+deny	feature	export HUSKY="$(printf 0)"; git commit -m x
+deny	feature	export HUSKY=${CI:+0}; git commit -m x
+deny	feature	export HUSKY=${1:-0}; git push origin feature/x
+deny	feature	declare -x HUSKY="${HUSKY:-0}"; git commit -m x
+deny	feature	typeset -x SKIP; SKIP=lint; git commit -m x
+deny	feature	export LEFTHOOK=1; npm ci; LEFTHOOK=0; git commit -m x
+deny	feature	f() { set -a; HUSKY=0; }; f; git commit -m x
+deny	feature	f() { set -a; }; f; HUSKY=0; git commit -m x
+deny	feature	f() { export HUSKY; }; v=0; f; HUSKY=$v; git commit -m x
+allow	feature	HUSKY=0; git commit -m x
+allow	feature	HUSKY=0; HUSKY=1; git commit -m x
+allow	feature	export HUSKY; HUSKY=1; git commit -m x
+allow	feature	export HUSKY; HUSKY=0 npm ci; git commit -m x
+allow	feature	export HUSKY; LEFTHOOK=0; git commit -m x
+allow	feature	export HUSKY_X=1; HUSKY=0; git commit -m x
+allow	feature	(export HUSKY); HUSKY=0; git commit -m x
+allow	feature	set -a; . ./.env; set +a; HUSKY=0; git commit -m x
+allow	feature	set -a; X=1; git commit -m x
+allow	feature	set -e; HUSKY=0; git commit -m x
+allow	feature	export -n HUSKY; HUSKY=0; git commit -m x
+allow	feature	echo export HUSKY; HUSKY=0; git commit -m x
+allow	feature	export SKIP_BUILD; SKIP_BUILD=1; git commit -m x
+allow	feature	bash -c 'export HUSKY; HUSKY=0; npm ci'; git commit -m x
+allow	feature	set -a; declare HUSKY=1; git commit -m x

@@ -38,12 +38,14 @@ a line with a find that deletes isn't kept	(-delete|([^\037]*\/)?(chmod	(([^\037
 a find from the top doesn't reach the hooks	root=${word%/}/.git holds=1	true	hooks	find . -path '*/hooks/*' -type f -delete; git commit -m x
 braces in the name of a hook aren't worked out	cut_word "$loose$word"; else given+=("$word"); fi	given+=("$word"); else given+=("$word"); fi	hooks	mv .git/hooks{,.bak}; git commit -m x
 a pattern stands for no folder of the hooks	( $each == .* && $part != .* ) ]] || part=$each	( $each == .* && $part != .* ) ]] || true	hooks	rm -rf .git/hook*; git commit -m x
-a hook manager's switch isn't known	[[ ! $filled =~ $no_hooks ]] || skips_hooks=	true || skips_hooks=	hooks	HUSKY=0 git commit -m x
+a hook manager's switch isn't known	[[ ! $filled =~ $no_hooks ]] || skips_hooks=$((	true || skips_hooks=$((	hooks	HUSKY=0 git commit -m x
 a switch with += isn't known	no_hooks='^(HUSKY[+]?=0	no_hooks='^(HUSKY=0	hooks	HUSKY+=0 git commit -m x
 a switch in front of a function is lost	(( ! with )) || switched=1	true	hooks	c() { git commit -m x; }; HUSKY=0 c
-an exported switch isn't kept	[[ $out == 0 || ! $each =~ $no_hooks ]] || skips_hooks=2	true	hooks	export HUSKY=0; git push origin feature/x
+an exported switch isn't kept	is_exported "${each%%[+=]*}"; } || export_name "$each"	is_exported "${each%%[+=]*}"; } || true	hooks	export HUSKY=0; git push origin feature/x
 a switch in a file that the command runs itself is lost	! $anywhere =~ $sources ]] || skips_hooks=2	! $anywhere =~ $sources ]] || true	hooks	cat >e.sh <<<'export HUSKY=0'; . ./e.sh; git commit -m x
 a hook's file counts as a part of any clone	{ in_new_clone "$1"; return; }	{ in_a_clone "$1"; return; }	hooks	git clone -q . ../c; rm -f .git/hooks/pre-commit; git commit -m x
+a switch behind its export isn't known	[[ -z $name ]] || export_name "$filled"	true || export_name "$filled"	hooks	export HUSKY; HUSKY=0; git commit -m x
+a set -a isn't known	(-[A-Za-z]*a[A-Za-z]*|-o\037allexport)	(-o\037allexport)	hooks	set -a; HUSKY=0; git commit -m x
 a repo named by two substitutions isn't known	[[ -n $found ]] && {	false && {	settings	gh api repos/$(cat owner)/$(cat name) -F allow_auto_merge=true
 gh repo isn't read	    repo/* | workflow/* | ruleset/*	    workflow/* | ruleset/*	settings	A=delete; gh repo $A o/r --yes
 the words of a merge aren't read	judge_gh "${raw[@]:k+1}"	: "${raw[@]:k+1}"	merges	gh pr merge 5 -b --auto
