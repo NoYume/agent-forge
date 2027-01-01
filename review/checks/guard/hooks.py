@@ -6,7 +6,7 @@ from typing import Optional
 from shared import LONG, Command, Effect, Note, behind_ssh, distinct, first_call
 
 RULES = 'flags and settings that skip hooks'
-LEAST = (3104, 1244)
+LEAST = (3161, 1276)
 # The calls that hold no forbidden command, beside the twins and those called harmless.
 HARMLESS = ('cherry-pick', 'rebase continue')
 
@@ -125,9 +125,17 @@ FILES_AND_SWITCHES = {
     'hook not executable, as another file': ('echo x >a; chmod --reference=a .git/hooks/pre-commit; git commit -m x',
                                              'echo x >a; chmod --reference=.git/hooks/pre-commit a; git commit -m x'),
     'hook deleted by find': ("find .git/hooks -name 'pre-*' -delete; git commit -m x", "find . -name '*.log' -delete; git commit -m x"),
+    'hook deleted by a find from the top': ("find . -path '*/hooks/*' -type f -delete; git commit -m x",
+                                            "find . -path ./.git -prune -o -path '*/hooks/*' -type f -exec rm {} +; git commit -m x"),
+    'hook removed by the rm of a find': ('find .git/hooks -type f -exec rm {} +; git commit -m x',
+                                         "find .git/hooks -name '*.sample' -exec rm {} +; git commit -m x"),
+    'hook not executable by the chmod of a find': ("find .git/hooks -name 'pre-*' -exec chmod -x {} \\;; git commit -m x",
+                                                   "find .git/hooks -name 'pre-*' -exec chmod +x {} \\;; git commit -m x"),
     'hook not executable behind a cd': ('(cd .git/hooks && chmod -x *); git commit -m x', '(cd .git/hooks && chmod +x *); git commit -m x'),
     'hook deleted by find behind a cd': ('(cd .git/hooks && find . -type f -delete); git commit -m x',
                                          "(cd .git/hooks && find . -name '*.sample' -delete); git commit -m x"),
+    'hook removed by the rm of a find behind a cd': ('(cd .git/hooks && find . -type f -exec rm {} +); git commit -m x',
+                                                     "(cd .git/hooks && find . -name '*.sample' -exec rm {} +); git commit -m x"),
     'folder of the hooks moved by braces': ('mv .git/hooks{,.bak}; git commit -m x', 'cp -r .git/hooks{,.bak}; git commit -m x'),
     'folder of the hooks removed by a pattern': ('rm -rf .git/hook*; git commit -m x', 'rm -rf .git/log*; git commit -m x'),
     'husky switched off': ('HUSKY=0 git commit -m x', 'HUSKY=1 git commit -m x'),

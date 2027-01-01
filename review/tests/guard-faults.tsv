@@ -33,6 +33,9 @@ chmod -x counts for nothing	(-[rwXst]*[xX][rwxXst]*([-+=,]|$)|-[ugo]	(-[ugo]	hoo
 the mode of another file counts for nothing	chmod:--ref*) off=1;	chmod:--ref*) off=0;	hooks	echo x >a; chmod --reference=a .git/hooks/pre-commit; git commit -m x
 where an mv moves to is taken for its last word	(.*)$ ]]; then to_last=0;	(.*)$ ]]; then true;	hooks	mv --target-directory=.. .git/hooks/pre-push; git push origin feature/x
 a line behind a cd into the folder of the hooks isn't kept	! near_hooks "$anywhere$here" || hooks=1	true	hooks	(cd .git/hooks && chmod -x *); git commit -m x
+what a find hands to another program counts for nothing	-exec | -execdir | -ok | -okdir)	-okdir)	hooks	find .git/hooks -type f -exec rm {} +; git commit -m x
+a line with a find that deletes isn't kept	(-delete|([^\037]*\/)?(chmod	(([^\037]*\/)?(chmod	hooks	find .git/hooks -name 'pre-*' -delete; git commit -m x
+a find from the top doesn't reach the hooks	root=${word%/}/.git holds=1	true	hooks	find . -path '*/hooks/*' -type f -delete; git commit -m x
 braces in the name of a hook aren't worked out	cut_word "$loose$word"; else given+=("$word"); fi	given+=("$word"); else given+=("$word"); fi	hooks	mv .git/hooks{,.bak}; git commit -m x
 a pattern stands for no folder of the hooks	( $each == .* && $part != .* ) ]] || part=$each	( $each == .* && $part != .* ) ]] || true	hooks	rm -rf .git/hook*; git commit -m x
 a hook manager's switch isn't known	[[ ! $filled =~ $no_hooks ]] || skips_hooks=	true || skips_hooks=	hooks	HUSKY=0 git commit -m x

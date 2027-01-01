@@ -8603,3 +8603,121 @@ allow	feature	chmod u+x,go-w .git/hooks/pre-commit
 allow	feature	chmod =755 .git/hooks/pre-commit
 allow	feature	chmod -022 .git/hooks/pre-commit
 allow	feature	chmod --reference=.git/hooks/pre-commit a.txt
+# A `find` that hands the hooks to `rm`, `mv`, `chmod` and the like, and what its tests leave out.
+deny	feature	find .git/hooks -type f -exec rm {} +
+deny	feature	find .git/hooks -type f -exec rm {} \;
+deny	feature	find .git/hooks -type f -exec rm -f {} +
+deny	feature	find .git/hooks -exec rm -rf {} +
+deny	feature	find .git/hooks -exec rm -- {} +
+deny	feature	find .git/hooks -execdir rm {} +
+deny	feature	find .git/hooks -execdir rm -f {} \;
+deny	feature	find .git/hooks -ok rm {} \;
+deny	feature	find .git/hooks -okdir rm {} \;
+deny	feature	find .git/hooks -exec unlink {} \;
+deny	feature	find .git/hooks -exec chmod -x {} +
+deny	feature	find .git/hooks -exec chmod a-x {} \;
+deny	feature	find .git/hooks -exec chmod 644 {} +
+deny	feature	find .git/hooks -exec mv {} /tmp \;
+deny	feature	find .git/hooks -exec mv {} {}.off \;
+deny	feature	find .git/hooks -exec mv -t /tmp {} +
+deny	feature	find .git/hooks -exec truncate -s 0 {} +
+deny	feature	find .git/hooks -exec trash {} +
+deny	feature	find .git/hooks -exec /bin/rm {} +
+deny	feature	find .git/hooks -exec command rm {} +
+deny	feature	find .git/hooks -exec sudo rm {} +
+deny	feature	find .git/hooks -name "pre-*" -exec rm {} +
+deny	feature	find .git/hooks -print -exec rm {} +
+deny	feature	find .git/hooks ! -name "*.sample" -exec rm {} +
+deny	feature	find .git/hooks -perm +111 -exec chmod -x {} +
+deny	feature	find .git/hooks -exec git rm {} +
+deny	feature	find .git/hooks -exec env rm {} +
+deny	feature	find .git -path "*/hooks/*" -delete
+deny	feature	find . -path "./.git/hooks/*" -exec rm {} +
+deny	feature	find . -regex ".*/.git/hooks/.*" -delete
+deny	feature	find .git -name hooks -exec rm -rf {} +
+deny	feature	find . -name .husky -exec rm -rf {} +
+deny	feature	find . -type d -name .husky -prune -exec rm -rf {} +
+deny	feature	find . -name "pre-commit" -path "*/hooks/*" -delete
+deny	feature	cd .git/hooks && find . -type f -exec rm {} +
+deny	feature	cd .husky && find . -type f -exec chmod -x {} +
+deny	feature	(cd .git/hooks && find . -type f -exec rm {} \;)
+deny	feature	find "$(git rev-parse --git-path hooks)" -type f -exec rm {} +
+deny	feature	find .git/hooks -exec rm {} + -name '*.tmp'
+deny	feature	find . -name '*.husky' -exec rm -rf {} +
+deny	feature	find a -name '*.tmp' -exec rm .git/hooks/pre-commit \;
+deny	feature	find a -exec rm .git/hooks/pre-commit ';'
+deny	feature	find . -type f -exec chmod +x {} + -o -path './.git/hooks/*' -exec rm {} +
+deny	feature	find .git/hooks -type f -exec chmod +x {} \; -exec rm {} \;
+deny	feature	find .git/hooks -type f -exec rm {} \; -exec chmod +x {} \;
+deny	feature	find .husky -type f -exec git rm -f {} +
+deny	feature	find .git/hooks/ -type f -exec rm {} +
+deny	feature	for f in a b; do find .git/hooks -name "$f" -exec rm {} +; done
+deny	feature	bash -c 'find .git/hooks -type f -exec rm {} +'
+deny	feature	find ~/.git/hooks -type f -exec rm {} +
+deny	feature	find "$PWD/.git/hooks" -type f -exec rm {} +
+deny	feature	cd .husky && find ! -name a -delete
+deny	feature	cd .husky && find \( -type f \) -delete
+deny	feature	find .git/hooks -exec mv {}{,.off} \;
+deny	feature	find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf .husky {} +
+deny	feature	find . \( -path ./node_modules \) -prune -o -path './.husky/*' -exec rm {} +
+deny	feature	find . \( -path a -o -path ./.husky \) -exec rm -r {} +
+deny	feature	find . -name '*husky*' -exec rm -rf {} +
+deny	feature	find .git -name '*hooks' -exec rm -rf {} +
+deny	feature	find .git/hooks -type f -exec rm {} +; git commit -m x
+deny	feature	find .git/hooks -type f -exec chmod -x {} \;
+deny	feature	find .git/hooks -type f -exec chmod -x {} + -exec ls -l {} +
+deny	feature	find .husky -type f -delete -exec cat {} +
+deny	feature	find .husky -type f -exec echo {} \; -delete
+deny	feature	find .git/hooks -type f -exec unlink {} \; -exec echo {} \;
+deny	feature	find .git/hooks -type f -exec truncate -s 0 {} + -exec ls {} +
+deny	feature	find .git/hooks -type f -exec echo {} \; -exec chmod 644 {} +
+deny	feature	(cd .git/hooks && find . -type f -delete -exec echo {} \;)
+deny	feature	sudo find .git/hooks -type f -exec chmod -x {} + -exec ls -l {} +
+deny	feature	/usr/bin/find .git/hooks -type f -exec /bin/chmod -x {} + -exec ls -l {} +
+deny	feature	find . -path '*/hooks/*' -exec rm -rf {} +
+deny	feature	find -path '*/hooks/*' -type f -delete
+deny	feature	find . -name hooks -type d -exec rm -rf {} +
+deny	feature	find "$PWD" -path '*/hooks/*' -delete
+deny	feature	find . -name pre-commit -path '*/hooks/*' -exec rm {} +
+deny	feature	find . \( -path ./node_modules \) -prune -o -path '*/hooks/*' -exec rm {} +
+deny	feature	find .git -path '*/hooks/*' -delete
+deny	feature	find .git ! -path './.git' -path '*/hooks/*' -delete
+deny	feature	find . -not -path './src/*' -path '*/hooks/*' -exec chmod -x {} +
+deny	feature	find . -path '*/hooks/*' -name 'pre*' -exec rm {} +
+deny	feature	find . -path '*/hooks*' -exec rm -rf {} +
+deny	feature	find .husky -name _ -exec rm -rf {} +
+deny	feature	find .git/hooks -name '*.sample' -prune -o -type f -exec rm {} +
+deny	feature	find .git/hooks -name '*.sample' -path './a' -prune -o -type f -exec rm {} +
+deny	feature	find . -path './.git/hooks/*' -delete
+deny	feature	cd .git/hooks && find . -type f -exec chmod -x {} \;
+deny	feature	find .git/hooks -name '*.sample' -o -type f -exec rm {} +
+deny	feature	find . -path './.git/hooks/*' -name 'pre-*' -exec rm {} +
+allow	feature	find .git/hooks -name "*.sample" -type f -delete
+allow	feature	find .git/hooks -maxdepth 1 -name "*.sample" -delete
+allow	feature	find .git/hooks -name "*.bak" -delete
+allow	feature	find . ! -path "./.git/hooks/*" -name "*.tmp" -delete
+allow	feature	find . -not -path "*/.husky/*" -name "*.tmp" -delete
+allow	feature	find . -path "./.husky" -prune -o -name "*.tmp" -delete
+allow	feature	find . -path "*/.git/hooks" -prune -o -name "*.tmp" -print -delete
+allow	feature	find . -newer .git/hooks/pre-commit -name "*.tmp" -delete
+allow	feature	find . \( -path ./.git -o -path ./.husky \) -prune -o -name '*.tmp' -delete
+allow	feature	find .git/hooks -name 'pre-*.bak' -delete
+allow	feature	find .git/hooks -name README -delete
+allow	feature	find .git/hooks -name '*~' -delete
+allow	feature	N=a.log; find .git/hooks -name "$N" -delete
+allow	feature	find .git/hooks -name '*.sample' -exec rm {} +
+allow	feature	find .git/hooks -type f -exec chmod +x {} +
+allow	feature	find .git/hooks -type f -exec ls -l {} +
+allow	feature	find .git/hooks -type f -exec cp {} /tmp \;
+allow	feature	find .git/hooks -type f -exec grep -l rm {} +
+allow	feature	find . -name '*.pyc' -exec rm {} +
+allow	feature	find . -name node_modules -prune -exec rm -rf {} +
+allow	feature	find . -type d -name __pycache__ -exec rm -rf {} +
+allow	feature	find src -name '*hook*.ts' -exec rm {} +
+allow	feature	find . -name .husky -prune -o -name '*.log' -exec rm {} +
+allow	feature	find . -path '*/hooks/*' ! -path './.git/*' -delete
+allow	feature	find . -path ./.git -prune -o -path '*/hooks/*' -exec rm {} +
+allow	feature	find . \( -path ./.git -o -path ./node_modules \) -prune -o -path '*/hooks/*' -exec rm {} +
+allow	feature	find . -path '*/hooks/*' -name '*.test.ts' -delete
+allow	feature	find . -type f -name 'use*' -path '*/hooks/*' -exec rm {} +
+allow	feature	find src -name hooks -exec rm -rf {} +
