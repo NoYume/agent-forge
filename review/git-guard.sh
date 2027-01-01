@@ -989,6 +989,7 @@ ends_in_n='[[:space:]]["'"'"']?-[aeiopqsvz]*n[aeiopqsvz]*([cCFmStu][^)`;|&}]*)?[
 #   args <words> and back       around the commands of a function's body, which come again where the function is called
 #   with <words>                in front of args: what stands before the name of the function, with the switch of a hook manager in it
 #   changed                     printed first: a shell gets a text of the command that another program has changed
+#   exports <words>             an `export HUSKY`, a * for a `set -a`, and a - for a `set +a`. Nothing else that the line sets counts
 #   unhooks                     a loop, a sum or a builtin such as `printf -v` gives a variable of the hook another value
 # read_commands <text> <cautious> <reacts> [1]: the switches are arguments, because a function sees the variables of its callers. With
 # the 1, every simple command is a run, and a file that it reads or writes is a `<` or a `>` and the name of the file in it.
@@ -1167,6 +1168,13 @@ read_commands() {
       (program == "printf" && line ~ ("\037-v\037?" name)) || (program ~ /^(mapfile|readarray|getopts|vared|integer|float)$/ && line ~ ("\037" name)) ||
       ((program == "let" || (kinds[d] == "(" && tests[d] == 1)) && line ~ ("([+][+]|--)[ \t\037]*" name "|" name "[ \t\037]*([+][+]|--|([-+*/%^&|]|<<|>>)?=([^=]|$))"))   # in a sum
   }
+  # The switches of a hook manager that the command which ends here puts into the environment, a * for a `set -a`, and a - for a `set +a`.
+  function exports(   n, k, word, names) {
+    if (program ~ /^set(opt)?$/) return line ~ /\037(set(\037([-+][A-Za-z]+|[a-z]+))*\037(-[A-Za-z]*a[A-Za-z]*|-o\037allexport)|setopt\037(.*\037)?all_?export)(\037|$)/ ? "\037*" : line ~ /\037set\037(.*\037)?[+]([A-Za-z]*a[A-Za-z]*|o\037allexport)(\037|$)/ ? "\037-" : ""
+    if (line !~ /^(\037(do|then|else|elif|if|while|until|time|!|\{|command|builtin|[A-Za-z_][A-Za-z0-9_]*=[^\037]*))*\037(export|(declare|typeset|local)\037(.*\037)?-[A-Za-z]*x[A-Za-z]*)\037/ || line ~ /\037export\037(.*\037)?-[a-z]*n/) return ""
+    for (k = split(line, word, "\037"); k > 1; k--) if (word[k] ~ /^\034?(HUSKY|LEFTHOOK|SKIP|OVERCOMMIT)[A-Z_]*([+]?=|$)/) names = "\037" word[k] names
+    return names
+  }
   # after is "&", "|" or empty: the `&&` or the pipe that follows.
   function end_command(after,   moves, piped, bare, k) {
     end_word(); redirect = ""
@@ -1204,9 +1212,9 @@ read_commands() {
     later = program in soon && !(place(program) in prints); if (later) { keep = 1; free++ }
     # A line that only the rules about hooks need. It takes nothing from a limit: behind it the others are read as without it. It may
     # name no hook, because a `cd` in front of it or the folder of the session does.
-    aside = !keep && !sets && !all && count <= 5000 && ((hooks && (program ~ /^(chmod|unlink|trash|truncate)$/ || line ~ /\037([^\037]*\/)?find\037(.*\037)?(-delete|([^\037]*\/)?(chmod|unlink|trash|truncate))(\037|$)/)) ||
-      line ~ /\037export\037(.*\037)?(HUSKY|LEFTHOOK|SKIP|OVERCOMMIT)[A-Z_]*(\037|$)/)
+    aside = !keep && !sets && !all && count <= 5000 && hooks && (program ~ /^(chmod|unlink|trash|truncate)$/ || line ~ /\037([^\037]*\/)?find\037(.*\037)?(-delete|([^\037]*\/)?(chmod|unlink|trash|truncate))(\037|$)/)
     if (aside) free++
+    if (!keep && !sets && !all && line ~ /\037(export|declare|typeset|local|set|setopt)\037/ && (bare = exports()) != "") { out[++m] = "exports" bare; free++ }
     if (keep || sets || aside || (all && line)) {
       # A `cd` before a pipe moves nothing after it. In the last part of a pipe it does in zsh and not in bash, so
       # there it is a chain of its own that may not run.
@@ -1281,7 +1289,7 @@ read_commands() {
       if (out[k] ~ /^text/) continue
       x = out[k]; if (x ~ /^aside\037/ && ++asides > 1000) continue
       if (k in sure) sub(/^(run|aside)\037/, "&" outer chain ".", x)
-      out[++m] = x; if (x !~ /^((aside|with)\037|unhooks$)/) replayed++; free++
+      out[++m] = x; if (x !~ /^((aside|with|exports)\037|unhooks$)/) replayed++; free++
       if (k in sure) { sure[m] = sure[k]; rest[m] = rest[k] }
       if (k in kept) kept[m]
       # A function that is made below the body which calls it. The limits are for the time.
@@ -2029,14 +2037,13 @@ forget() {
 loose=$'\034' blank=$'[[:space:]\036]'
 hooked=$'(^|[^A-Za-z0-9_-])(-c|--config|--config-env)([[:space:]\036=]*)["\']?[Cc][Oo][Rr][Ee]\\.[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]'
 # What only the rules about hooks and about the first push of a new repo need runs in a process of its own, where aside is 1. So
-# nothing that it sets, counts or looks up reaches the commands behind it. Only a refusal comes out, and that an `export` switched the
-# hooks off. At a limit it ends without either.
+# nothing that it sets, counts or looks up reaches the commands behind it. Only a refusal comes out. At a limit it ends without one.
 aside=0 asides=0
 only_refuses() { # only_refuses <function> <words>, up to 100 times
   (( ! aside )) || { "$@"; return; }
   (( ++asides <= 100 )) || return 0
-  ( aside=1 lookups=0 again=0; give_up() { builtin exit 10; }; "$@"; builtin exit $(( skips_hooks == 2 ? 11 : 10 )) )
-  case $? in 10) ;; 11) skips_hooks=2 ;; 0) exit 0 ;; 2) exit 2 ;; *) broken "$no_program" ;; esac   # 0 is from deny, and 2 from broken
+  ( aside=1 lookups=0 again=0; give_up() { builtin exit 10; }; "$@"; builtin exit 10 )
+  case $? in 10) ;; 0) exit 0 ;; 2) exit 2 ;; *) broken "$no_program" ;; esac   # 0 is from deny, and 2 from broken
 }
 known_aside() { # known, for such a rule
   filled=$1
@@ -3405,8 +3412,15 @@ judge_settings() {
 }
 
 # The variables that make a hook manager skip its hooks. skips_hooks is 1 for the command that has one in front of it, and 2 behind
-# an `export`.
-no_hooks='^(HUSKY[+]?=0|LEFTHOOK[+]?=(0|false)|SKIP_SIMPLE_GIT_HOOKS[+]?=1|OVERCOMMIT_DISABLED?[+]?=0*[^0]|(HUSKY_SKIP_HOOKS|LEFTHOOK_EXCLUDE|SKIP(_CHECKS|_HOOKS)?)[+]?=.)' skips_hooks=0 exported=0
+# an `export`. exported_names holds the switches that are in the environment, each between blanks, and a * behind a `set -a`.
+exported_names='' no_hooks='^(HUSKY[+]?=0|LEFTHOOK[+]?=(0|false)|SKIP_SIMPLE_GIT_HOOKS[+]?=1|OVERCOMMIT_DISABLED?[+]?=0*[^0]|(HUSKY_SKIP_HOOKS|LEFTHOOK_EXCLUDE|SKIP(_CHECKS|_HOOKS)?)[+]?=.)' skips_hooks=0 exported=0
+is_exported() { [[ $exported_names == *" $1 "* || $exported_names == *' * '* ]]; }
+export_name() { # export_name <NAME, NAME=value or a *>
+  local name=set_$1
+  exported_names+=" ${1%%[+=]*} "
+  if is_name "$1"; then filled=$1=${!name}; else known_aside "$1"; fi
+  [[ ! $filled =~ $no_hooks ]] || skips_hooks=2
+}
 # A file that this shell runs itself. Only there an `export` in a text reaches the commands behind it. `git add . && ...` is none.
 sources='(^|[[:space:];&|({\\"'"'"'])(eval[[:space:]][^;&|]*[$`]|(source|\.)[[:space:]]+[^-;&|)>[:space:]])'
 # The file of a hook, and the folder that holds them all.
@@ -4229,8 +4243,8 @@ judge() {
     fi
     [[ ${words[0]:-} == unhooks || ${words[0]:-} == with ]] || (( ! again || (again_words += ${#words[@]} + 3) <= 12000 )) || give_up
     case ${words[0]:-} in
-      '(') outer+=("$here"$'\036'"$left"$'\036'"$pushed"$'\036'"$cd_in"$'\036'"$cd_from"$'\036'"$cd_gone"$'\036'"$cd_past"$'\036'"$astray"$'\036'$skips_hooks); continue ;;
-      ')') IFS=$'\036' read -r here left pushed cd_in cd_from cd_gone cd_past astray skips_hooks <<<"${outer[${#outer[@]}-1]}"; unset "outer[${#outer[@]}-1]"; continue ;;
+      '(') outer+=("$here"$'\036'"$left"$'\036'"$pushed"$'\036'"$cd_in"$'\036'"$cd_from"$'\036'"$cd_gone"$'\036'"$cd_past"$'\036'"$astray"$'\036'$skips_hooks$'\036'"$exported_names"); continue ;;
+      ')') IFS=$'\036' read -r here left pushed cd_in cd_from cd_gone cd_past astray skips_hooks exported_names <<<"${outer[${#outer[@]}-1]}"; unset "outer[${#outer[@]}-1]"; continue ;;
       run | text | text-ssh) chain=${within:+$within.}${words[1]} ;;
       done) chain=${within:+$within.}- ;;
       clones) clones=1; continue ;;
@@ -4238,6 +4252,11 @@ judge() {
       or) skips=${within:+$within.}${words[1]}; continue ;;
       changed) deny "$changed_text" ;;
       unhooks) stays_hooked; continue ;;
+      exports)
+        for each in "${words[@]:1}"; do
+          if [[ $each == - ]]; then exported_names=${exported_names//' * '/}; else export_name "${each#"$loose"}"; fi
+        done
+        continue ;;
       with) for each in "${words[@]:1}"; do known_aside "${each#"$loose"}"; [[ ! $filled =~ $no_hooks ]] || with=1; done; continue ;;
       args)   # the words of the function around this call wait in callers, and its switch in switches
         given=()
@@ -4364,8 +4383,16 @@ judge() {
           # stands behind it. The same goes for a word that a call hands on.
           (( (first && ${#words[@]} - k > handed) || names || sets != 1 )) || [[ ${may_run:-} == lines || ( ${may_run:-} == eval && $k -lt ${#split[@]} ) ]] || sets=2
           (( sets == 1 )) && [[ ${words[k]%%=*} =~ ^[A-Za-z0-9_]+[+]?$ ]] && set_variable "${words[k]}"
-          filled=${words[k]}; [[ $filled != *\$* || ! $filled =~ ^(HUSKY|LEFTHOOK|SKIP|OVERCOMMIT) ]] || known_aside "$filled"
-          [[ ! $filled =~ $no_hooks ]] || skips_hooks=$(( names == 2 || skips_hooks == 2 ? 2 : 1 ))
+          if [[ ${words[k]} =~ ^(HUSKY|LEFTHOOK|SKIP|OVERCOMMIT) ]]; then
+            known_aside "${words[k]}"
+            [[ ! $filled =~ $no_hooks ]] || skips_hooks=$(( names == 2 || skips_hooks == 2 ? 2 : 1 ))
+            # With no command behind it, it sets a variable of the shell, which git gets when its name is exported.
+            name=${words[k]%%[+=]*}
+            if (( sets == 1 )) && is_exported "$name"; then
+              for each in "${words[@]:k+1}"; do [[ $each == [A-Za-z_]*=* ]] || name=''; done
+              [[ -z $name ]] || export_name "$filled"
+            fi
+          fi
           { (( ! sets )) && [[ -z $in_env ]]; } || [[ ! ${words[k]} =~ $holds_command ]] || hold_variable "${words[k]}" ;;
         \$*=*[!\}] | \`*=*) (( names || sets != 1 )) || [[ ${may_run:-} == lines ]] || sets=2 ;;   # a `$(true A=)` makes what follows a word
         [!\$]*=* | -* | [0-9]* | builtin | noglob | nocorrect | coproc) ;;
@@ -4386,8 +4413,7 @@ judge() {
             elif [[ $elements == 1 && $each == [A-Za-z_]*=\(* ]]; then fill_array "${each%%[+=]*}"   # `declare "A=(x y)"`
             elif [[ $each == *=* && ${each%%=*} =~ ^[A-Za-z0-9_]+[+]?$ ]]; then set_variable "$each"; fi
             [[ ! $each =~ $holds_command ]] || hold_variable "$each"
-            [[ $each == *=* || ! $each =~ ^(HUSKY|LEFTHOOK|SKIP|OVERCOMMIT) ]] || { known_aside "\$$each"; each=$each=$filled; }
-            [[ $out == 0 || ! $each =~ $no_hooks ]] || skips_hooks=2
+            [[ ! $each =~ ^(HUSKY|LEFTHOOK|SKIP|OVERCOMMIT) ]] || { (( ! out )) && ! is_exported "${each%%[+=]*}"; } || export_name "$each"
           done
           break ;;
         read | unset)
@@ -4649,7 +4675,7 @@ judge_text() {
 }
 # For text that a shell of its own runs: a `cd` and an `export` in it end with it. exported is what skips_hooks is at its end.
 judge_inside() {
-  local inside=1 here=$here left=$left pushed=$pushed cd_in=$cd_in cd_from=$cd_from cd_gone=$cd_gone cd_past=$cd_past astray=$astray skips_hooks=$skips_hooks
+  local inside=1 here=$here left=$left pushed=$pushed cd_in=$cd_in cd_from=$cd_from cd_gone=$cd_gone cd_past=$cd_past astray=$astray skips_hooks=$skips_hooks exported_names=$exported_names
   judge_text "$@"
   exported=$skips_hooks
 }
