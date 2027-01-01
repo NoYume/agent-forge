@@ -3557,10 +3557,13 @@ git_runs=({applypatch,commit,prepare-commit}-msg {pre,post}-{applypatch,commit,m
 # finds_away <words>: the same for a find that deletes what it finds or hands it to such a program. What it finds is where it looks and
 # the name or the path that it looks for.
 finds_away() {
-  local all=("$@") found=() below=() own=() run=() k j word value not pruned root='' holds=0 out=0 wide=0 narrow=0 acts=0 negates='^(!|-not)$'
+  local all=("$@") found=() below=() own=() run=() behind=() k j word value not pruned root='' holds=0 out=0 wide=0 deep=0 narrow=0 acts=0 negates='^(!|-not)$'
   [[ ${1:-} == [!-]* && $1 != [\!\(] ]] || all=(. "$@")   # without a folder it takes this one
-  # Behind an `-o` and in parentheses, a test doesn't hold for all that is found.
-  for (( k = 1; k < ${#all[@]}; k++ )); do [[ ! ${all[k]} =~ ^(-or?|,|\()$ || ${all[k-1]} == -prune ]] || wide=1; done
+  # With an `-o`, and in parentheses, a test doesn't hold for all that is found.
+  for (( k = 1; k < ${#all[@]}; k++ )); do
+    case ${all[k]} in \() (( deep++ )) ;; \)) (( deep-- )) ;; -o | -or | ,) (( deep )) || [[ ${all[k-1]} == -prune ]] || wide=1 ;; esac
+  done
+  deep=0
   for (( k = 0; k < ${#all[@]}; k++ )); do
     word=${all[k]} value=${all[k+1]:-}
     case $word in
@@ -3578,26 +3581,34 @@ finds_away() {
         [[ $word != git ]] || word="git ${run[++j]:-}"
         [[ $word =~ ^((git )?(rm|mv)|chmod|unlink|trash|truncate)$ ]] && takes_away "$word" "${run[@]:j+1}" || continue
         (( ! to_last || ! ${#given[@]} )) || [[ ${given[${#given[@]}-1]} == *,* ]] || unset "given[${#given[@]}-1]"
-        for word in "${given[@]}"; do if [[ $word != *'{}'* ]]; then own+=("$word"); elif (( ! narrow )); then acts=1; fi; done ;;
+        for word in "${given[@]}"; do
+          if [[ $word != *'{}'* ]]; then own+=("$word"); elif (( ! narrow )); then acts=1; [[ $word != *'{}'/* ]] || behind+=("${word#*\}}"); fi
+        done ;;
       -name | -iname | -path | -ipath | -wholename | -iwholename | -regex | -iregex)
         not=0 pruned=0
         [[ ! ${all[k ? k-1 : 0]} =~ $negates || ( $k -gt 1 && ${all[k-2]} =~ $negates ) ]] || not=1
         [[ ! "${all[k+2]:-} ${all[k+3]:-}" =~ ^-prune\ -or?$ ]] || pruned=1
         (( k++ ))
         # `-not -path <path>`, or `-path <path> -prune -o`: this stays.
-        (( wide || not == pruned )) || { [[ ! $value =~ (^|/)\.git(/\*?)?$ ]] || out=1; continue; }
+        (( wide || deep || not == pruned )) || { [[ ! $value =~ (^|/)\.git(/\*?)?$ ]] || out=1; continue; }
         if [[ $word == -*regex ]]; then value=${value//\\./.} value=${value//.\*/*}; fi
         found+=("$value"); [[ $value != \**h* ]] || found+=(".$value" "${value#?}")   # its `*` matches nothing too, and a dot
         if [[ $word == -name || $word == -iname ]]; then
           [[ -z $root ]] || below+=("$root/$value")
-          if [[ $wide == 0 && $value != *[\$\`]* && ( $word == -name || $value != *[A-Z]* ) ]]; then
+          if [[ $wide$deep == 00 && $value != *[\$\`]* && ( $word == -name || $value != *[A-Z]* ) ]]; then
             not=1; for word in "${git_runs[@]}"; do [[ $word != $value ]] || not=0; done
             (( ! not )) || narrow=1
           fi
         elif [[ -n $root && $value == \** ]]; then below+=("$root${value#?}"); fi ;;
-      \()   # a group that is left out
+      \)) (( ! deep )) || (( deep-- )) ;;
+      \()   # a group that is left out, by a `!` or by a `-prune -o`
+        (( deep++ ))
+        if [[ ${all[k ? k-1 : 0]} =~ $negates && ! ( $k -gt 1 && ${all[k-2]} =~ $negates ) ]]; then
+          for (( j = k + 1; j < ${#all[@]}; j++ )); do [[ ! ${all[j]} =~ ^([\(\)!]|-not|-delete|-(exec|ok)(dir)?)$ ]] || break; done
+          if [[ ${all[j]:-} == \) ]]; then [[ "${all[*]:k:j-k} " != *.git[\ /]* ]] || out=1; k=$((j - 1)); continue; fi
+        fi
         for (( j = k + 1; j < ${#all[@]}; j++ )); do [[ ! ${all[j]} =~ ^([\(\)!]|-not)$ ]] || break; done
-        [[ ! "${all[j]:-} ${all[j+1]:-} ${all[j+2]:-}" =~ ^\)\ -prune\ -or?$ || ${all[k ? k-1 : 0]} =~ $negates ]] || { [[ "${all[*]:k:j-k} " != *.git[\ /]* ]] || out=1; k=$j; } ;;
+        [[ ! "${all[j]:-} ${all[j+1]:-} ${all[j+2]:-}" =~ ^\)\ -prune\ -or?$ || ${all[k ? k-1 : 0]} =~ $negates ]] || { [[ "${all[*]:k:j-k} " != *.git[\ /]* ]] || out=1; k=$j; (( deep-- )); } ;;
       -*) ;;
       *) found+=("$word"); [[ ! ${word%/} =~ (^|/)\.git$|-dir\)$ ]] || root=${word%/}
         [[ ! -d $here/$word/.git && ( $word != /* || ! -d $word/.git ) ]] || root=${word%/}/.git holds=1 ;;   # the folder of a repo holds its hooks too
@@ -3605,6 +3616,7 @@ finds_away() {
   done
   given=("${own[@]}") to_last=0
   (( ! acts )) || given+=("${found[@]}")
+  for value in "${behind[@]}"; do for word in "${found[@]}"; do given+=("$word$value"); done; done   # `rm -rf {}/hooks`
   (( ! acts || ( holds && out ) )) || given+=("${below[@]}")
   (( ${#given[@]} ))
 }

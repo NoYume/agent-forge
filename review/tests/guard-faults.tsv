@@ -61,6 +61,7 @@ a name that only a run would tell is no hook	[[ $1 =~ $in_hooks ]]	[[ -z $1 ]]	h
 a switch in front of a script of the command is lost	[[ -n $runs && -n $hooked_text &&	[[ -n $runs && -z $hooked_text &&	hooks	cat >c.sh <<<'git commit -m x'; HUSKY=0 bash c.sh
 backticks with git's answer aren't read	each=${1//\`/)}	each=$1	hooks	(cd `git rev-parse --git-path hooks` && rm -f pre-commit); git commit -m x
 the folder of a cd that may not work is lost	|| beside=$astray	|| true	hooks	(cd "$(git rev-parse --git-path hooks)"; rm -f pre-commit); git commit -m x
+the folder behind the {} of a find is lost	behind+=("${word#*\}}")	true	hooks	find . -name .git -type d -exec rm -rf {}/hooks \;; git commit -m x
 a repo named by two substitutions isn't known	[[ -n $found ]] && {	false && {	settings	gh api repos/$(cat owner)/$(cat name) -F allow_auto_merge=true
 gh repo isn't read	    repo/* | workflow/* | ruleset/*	    workflow/* | ruleset/*	settings	A=delete; gh repo $A o/r --yes
 the words of a merge aren't read	judge_gh "${raw[@]:k+1}"	: "${raw[@]:k+1}"	merges	gh pr merge 5 -b --auto
