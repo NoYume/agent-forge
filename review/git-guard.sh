@@ -2188,8 +2188,9 @@ cut_blanks() {
 # its last), loop_from (how many turns has by then) and loop_full (1 when no value is empty). A pattern is one value, the
 # one that `name_of` finds, and one that names nothing is also itself. Without words that can be read here the loop has one
 # turn, with a `$`: a value that only a run would tell.
+loop_hooks=()   # the variable of each loop around a command, with the pattern that names files of hooks
 start_loop() {
-  local word given=() name=${1:-} all=() last='' missing=0 full=0
+  local word given=() name=${1:-} all=() last='' missing=0 full=0 of_hooks=''
   [[ ${2:-} != in ]] || all=("${@:3}")
   is_name "$name" || name=''
   if (( ${#all[@]} )); then
@@ -2209,17 +2210,18 @@ start_loop() {
     if [[ $word == *[*?[]* && $word != *'${('* && ! $word =~ $blank ]]; then
       [[ $word == "$last" ]] || { name_of "$here" "$word"; missing=$? last=$word; }
       (( ! missing )) || values+=("$word")   # one that names nothing stays as it is
+      ! near_hooks "$here/$word" || ! names_hook "$here/$word" || of_hooks=$word
       word=${named:-\$}
     fi
     values+=("$word")
   done
-  loop_end+=("${#values[@]}")
+  loop_end+=("${#values[@]}") loop_hooks+=("$name=$of_hooks")
 }
 next_turn() { # the next value for the variable of the innermost loop. Returns 1, and forgets the loop, after the last one
   local top=$(( ${#loop_at[@]} - 1 )) next value name
   (( top >= 0 )) || return
   next=${loop_next[top]}
-  if (( next == loop_end[top] )); then unset "loop_at[top]" "loop_name[top]" "loop_next[top]" "loop_end[top]" "loop_from[top]" "loop_full[top]"; return 1; fi
+  if (( next == loop_end[top] )); then unset "loop_at[top]" "loop_name[top]" "loop_next[top]" "loop_end[top]" "loop_from[top]" "loop_full[top]" "loop_hooks[${#loop_hooks[@]}-1]"; return 1; fi
   value=${values[next]} loop_next[top]=$((next + 1))
   letters "$value"; (( long < 2000 )) || value='$'
   is_name "${loop_name[top]}" || return 0
@@ -3463,14 +3465,21 @@ hook_file='((^|[/ ])(\.husky|\.?git-?hooks)|(\.git|git-path|-dir\))[/ ]hooks)\)?
 # A project has other folders called hooks. In a plain one only the names that git runs count, also in front of a brace, and as the
 # first one in it.
 hook_file+='|(^|[/ ])hooks\)?/[{]?((pre|post)-[{]?(commit|push|rebase|merge|merge-commit|checkout|rewrite|applypatch|auto-gc|receive|update|index-change)|(prepare-)?commit-msg|applypatch-msg|reference-transaction)(\*|[{,].*)?\)?$'
+# A substitution that prints names.
+prints_names='[(`] *(ls|find|fd|echo|printf|git ls-files) '
 # judge_hooks <program> <words>: an `rm`, `mv`, `chmod` or the like that takes a hook away or lets nobody run it. A repo that the
 # command makes, or one in a variable that it doesn't set, may be a trial.
 judge_hooks() {
-  local kind=$1 word to_last=0 wanted=() given=()
+  local kind=$1 word to_last=0 wanted=() given=() split=()
   if (( ! aside )); then ! near_hooks "$anywhere$here" || { (( (aside_words += $#) <= 3000 )) && only_refuses judge_hooks "$@"; } || judge_unread "$@"; return; fi
   shift
   wanted=("$@"); set --   # bash copies these words at each call of a function
-  for word in "${wanted[@]}"; do filled=$word; [[ $word != *[\$\`]* ]] || known "$word"; given+=("$filled"); done
+  # A loop over `.git/hooks/*` goes through the hooks. This process ends with the rule, so no other one sees that value.
+  for word in "${loop_hooks[@]}"; do ! is_name "${word%%=*}" || [[ -z ${word#*=} ]] || printf -v "set_${word%%=*}" %s "${word#*=}"; done
+  for word in "${wanted[@]}"; do
+    filled=$word; [[ $word != *[\$\`]* ]] || known "$word"; given+=("$filled")
+    if [[ $filled =~ $prints_names ]]; then read -ra split <<<"${filled//[()\`]/ }"; for word in "${split[@]}"; do ! near_hooks "$word" || given+=("$word"); done; fi
+  done
   if [[ $kind == find ]]; then finds_away "${given[@]}"; else takes_away "$kind" "${given[@]}"; fi || return 0
   wanted=("${given[@]}") given=()
   for word in "${wanted[@]}"; do
@@ -3479,7 +3488,9 @@ judge_hooks() {
   (( ! to_last || ! ${#given[@]} )) || unset "given[${#given[@]}-1]"   # where it goes
   for word in "${given[@]}"; do
     if near_hooks "$here/$word" && names_hook "$here/${word%/}" && [[ $word != \$[A-Za-z_{]* ]]; then
-      if [[ $word == *[*?[]* ]]; then if [[ $word == */* ]]; then word=${word%/*}; else word=.; fi; fi   # the files of a pattern may not be there yet
+      # The files of a pattern may not be there yet, and a part that only a run would tell ends the path.
+      [[ $word == [\$\`]* || $word != *[\$\`]* ]] || word=${word%%[\$\`]*}\*
+      if [[ $word == *[*?[]* ]]; then if [[ $word == */* ]]; then word=${word%/*}; else word=.; fi; fi
       folder "$here" "$word"; in_trial "$reached" || deny "$skipped_hooks When the user wants the hook gone, give them the command."
     fi
   done
@@ -3591,8 +3602,14 @@ finds_away() {
 }
 # Whether the path $1 is such a file or folder, also with a `.`, a `..` or a second `/` in it, or when a pattern in it can stand for one.
 names_hook() {
-  local part parts each path='' other=''
+  local part parts each path='' other='' in_hooks='^(.*(hooks\)?|\.husky)/[a-z_-]*)[$`](.*)$' ending='[])}`[:alnum:]_](\.[[:alnum:]]+)$'
   [[ ! $1 =~ $hook_file ]] || return 0
+  if [[ $1 =~ $in_hooks ]]; then   # a name there that only a run would tell may be each of them
+    path=${BASH_REMATCH[1]}\* each=${BASH_REMATCH[3]}
+    [[ ! $each =~ $ending ]] || path+=${BASH_REMATCH[1]}
+    set -- "$path"; path=''
+    [[ ! $1 =~ $hook_file ]] || return 0
+  fi
   [[ $1/ == *//* || $1/ == */./* || $1/ == */../* || $1 == *[*?[]* ]] || return 1
   IFS=/ read -ra parts <<<"$1"
   for part in "${parts[@]}"; do

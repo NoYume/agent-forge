@@ -6,7 +6,7 @@ from typing import Optional
 from shared import LONG, Command, Effect, Note, behind_ssh, distinct, first_call
 
 RULES = 'flags and settings that skip hooks'
-LEAST = (3248, 1284)
+LEAST = (3291, 1284)
 # The calls that hold no forbidden command, beside the twins and those called harmless.
 HARMLESS = ('cherry-pick', 'rebase continue')
 
@@ -155,6 +155,12 @@ FILES_AND_SWITCHES = {
                                         'rm -f ' + LONG_LIST + ' .git/hooks/pre-commit.sample; git commit -m x'),
     'hook removed by a function': ('f() { rm -f "$1"; }; f .git/hooks/pre-commit; git commit -m x',
                                    'f() { rm -f "$1"; }; f .git/hooks/pre-commit.sample; git commit -m x'),
+    'hook removed by a loop over its folder': ('for h in .git/hooks/*; do rm -f "$h"; done; git commit -m x',
+                                               'for h in .git/hooks/*; do echo "$h"; done; git commit -m x'),
+    'hook removed by the names that a find prints': ('rm -f $(find .git/hooks -type f); git commit -m x',
+                                                     'ls $(find .git/hooks -type f); git commit -m x'),
+    'hook removed by a name out of a pipe': ('ls .git/hooks | while read -r h; do rm -f ".git/hooks/$h"; done; git commit -m x',
+                                             'ls .git/hooks | while read -r h; do echo ".git/hooks/$h"; done; git commit -m x'),
 }
 OTHER_N = ['git merge {} other', 'git rebase {} other', 'git pull {} origin feature/x', 'git push {} origin feature/x', 'git log {} 1',
            'git cherry-pick {} abc', 'git fetch {} origin']
