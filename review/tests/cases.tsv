@@ -8774,3 +8774,28 @@ allow	feature	git worktree add ../w fix/x; git init -q ../w/n; rm -rf ../w/n/.gi
 allow	feature	git worktree add ../w fix/x && rm -rf ../w
 allow	feature	git worktree add ../w fix/x && rm -rf ../w/build
 allow	feature	git worktree add ../w fix/x; T=$(mktemp -d); rm -rf "$T/.git/hooks"
+# The folder of the hooks with a slash behind it, in a command that has no commit and no push.
+deny	feature	cd .git && rm -rf hooks/
+deny	feature	cd .git && rm -rf hooks//
+deny	feature	cd .git && rm -rf ./hooks/
+deny	feature	cd .git && rm -rf hooks/.
+deny	feature	cd .git && rm -f hooks/p*
+deny	feature	cd .git && mv hooks/ /tmp/h
+deny	feature	cd .git && chmod -R a-x hooks/
+deny	feature	cd .git/ && find hooks/ -type f -delete
+deny	feature/.git	find hooks/ -delete
+deny	feature/.git	find hooks/ -type f -exec rm {} +
+deny	feature/.git	rm -rf hooks/
+deny	feature/.git	rm -rf 'hooks/'
+deny	feature/.git	rm -rf "hooks"/
+deny	feature/.git	rm -f hooks/p*
+deny	feature	cd .git && rm hooks/p*
+deny	feature	cd .git && rm -f hooks/[a-z]*
+deny	feature	cd .git && mv hooks/c* /tmp
+deny	feature	cd .git && chmod -x hooks/pre*
+allow	feature	cd src && rm -rf hooks/
+allow	feature	cd src && rm -f hooks/use*.ts
+allow	feature	rm -rf src/hooks/ && git commit -am x
+allow	feature	find src/hooks/ -name '*.orig' -delete
+allow	feature/.git	ls hooks/
+allow	feature/.git	rm -f hooks.txt
