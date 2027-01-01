@@ -8751,3 +8751,26 @@ allow	feature	SKIP_CHECKS=1 ./build.sh; git commit -m x
 allow	feature	HUSKY+=1 git commit -m x
 allow	feature	overcommit --install
 allow	feature	lefthook --colors off run pre-commit
+# A worktree of the repo has its hooks. One of a repo that the command makes may lose them.
+deny	feature	git worktree add -b fix/x ../w && cd ../w && rm -rf .husky && git commit -am x
+deny	feature	git worktree add ../w fix/x && rm -rf ../w/.husky
+deny	feature	git worktree add ../w fix/x && cd ../w && mv .husky /tmp/x
+deny	feature	git worktree add ../w fix/x; chmod -R a-x ../w/.husky
+deny	feature	git worktree add ../w fix/x; find ../w/.husky -type f -delete
+deny	feature	git worktree add ../w fix/x; rm ../w/.githooks/pre-commit
+deny	feature	W=$(mktemp -d)/w; git worktree add "$W" fix/x && rm -rf "$W/.husky"
+deny	feature	W=$(mktemp -d); git worktree add "$W" fix/x && cd "$W" && rm -rf .husky && git commit -am x
+deny	feature	git worktree add ../w fix/x; git -C ../w worktree add ../v fix/y; rm -rf ../v/.husky
+deny	feature	git init n; git worktree add ../w fix/x; rm -rf ../w/.husky
+deny	feature	git -C ../w worktree add ../v && rm -rf ../v/.husky
+deny	feature	W=$(mktemp -d); git worktree add "$W/x" -b fix/z && rm -rf "$W/x/.husky"
+deny	feature	W=$(mktemp -d); git worktree add "$W" -b fix/z && cd "$W" && rm .husky/pre-commit && git commit -am x
+deny	feature	W=$(mktemp -d)/w; git worktree add "$W" -b fix/z; cd "$W"; rm -rf .husky; git commit -am x
+deny	feature	git worktree add -q .claude/worktrees/x -b fix/y && cd .claude/worktrees/x && git rm -rq .husky && git commit -qm x
+allow	feature	git init -q n && git -C n commit --allow-empty -m x && git -C n worktree add ../w && rm -rf w/.husky
+allow	feature	cd "$(mktemp -d)" && git init -q && git commit -q --allow-empty -m x && git worktree add ../w && rm -rf ../w/.husky
+allow	feature	git clone -q . ../c && git -C ../c worktree add ../w fix/x && rm -rf ../w/.husky
+allow	feature	git worktree add ../w fix/x; git init -q ../w/n; rm -rf ../w/n/.git/hooks
+allow	feature	git worktree add ../w fix/x && rm -rf ../w
+allow	feature	git worktree add ../w fix/x && rm -rf ../w/build
+allow	feature	git worktree add ../w fix/x; T=$(mktemp -d); rm -rf "$T/.git/hooks"
