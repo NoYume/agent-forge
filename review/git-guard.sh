@@ -4785,37 +4785,31 @@ with_functions() {
   LC_ALL=C awk '
     function base(s) { gsub(/["\047]/, "", s); sub(/^.*\//, "", s); return s }
     function defines(s) { return s ~ /(^|[ \t\n;&|({])(function[ \t]+[A-Za-z_][^ \t(]*|[A-Za-z_][^ \t\n;&|()$`"\047]*[ \t]*\([ \t]*\))[ \t\n]*[{(]/ }
-    # The rest of a line behind the text of an eval, and the text itself in t.
-    function unquoted(s,   q, i, c) {
-      q = substr(s, 1, 1); t = ""
-      for (i = 2; i <= length(s); i++) {
-        c = substr(s, i, 1)
-        if (c == q) return substr(s, i + 1)
-        if (q == "\"" && c == "\\" && substr(s, i + 1, 1) ~ /["$`\\]/) c = substr(s, ++i, 1)
-        t = t c
+    # Adds to t what the line s has of a string that the quote q ends. Gives 1 at that quote, with what stands behind it in rest.
+    function unquoted(s,   c) {
+      while (match(s, q == "\"" ? "[\"\\\\]" : q)) {
+        if (substr(s, RSTART, 1) == q) { t = t substr(s, 1, RSTART - 1); rest = substr(s, RSTART + 1); return 1 }
+        c = substr(s, RSTART + 1, 1); t = t substr(s, 1, RSTART - (c ~ /["$`\\]/)) c; s = substr(s, RSTART + 2)
       }
-      t = ""; return s
+      t = t s "\n"; return 0
     }
     { all = all $0 "\n" }
     END {
       n = split(all, line, "\n"); start = "(^|[;&|({]|(^|[ \t;])(if|then|elif|else|while|until|do|time|!)[ \t])[ \t]*((command|builtin)[ \t]+)*"
+      sourced = "(source|[.])[ \t]+(\"[^\"]*\"|\047[^\047]*\047|[$][(][^()]*[)]|[^ \t;&|)\"\047])+"
       for (i = 1; i < n; i++) {
         s = line[i]
-        for (read = ""; match(s, start "(source|[.])[ \t]+[^ \t;&|)]+"); s = substr(s, RSTART + RLENGTH)) {
-          front = name = substr(s, RSTART, RLENGTH); sub(/(source|[.])[ \t]+[^ \t]*$/, "", front); sub(/^.*[ \t]/, "", name)
-          read = read (base(name) in text ? substr(s, 1, RSTART - 1) front "\n" text[base(name)] "\n:" : substr(s, 1, RSTART + RLENGTH - 1))
+        for (read = ""; match(s, start "(" sourced "|eval[ \t]+[\"\047])"); ) {
+          front = name = substr(s, RSTART, RLENGTH); before = substr(s, 1, RSTART - 1); s = substr(s, RSTART + RLENGTH); body = ""
+          if (front ~ /eval[ \t]+["\047]$/) {   # its string may go over several lines
+            q = substr(front, length(front)); t = ""
+            for (k = i; !(ends = unquoted(k == i ? s : line[k])) && k + 1 < n; k++);
+            if (ends && defines(t)) { body = t; s = rest; i = k }
+          } else { sub(/^.*(source|[.])[ \t]+/, "", name); body = text[base(name)] }
+          if (body != "") { sub(/(source|[.]|eval)[ \t]+.*$/, "", front); front = front "\n" body "\n:" }
+          read = read before front
         }
-        if (read != "") s = read s
-        else if (match(s, start "eval[ \t]+[\"\047]")) {
-          front = substr(s, RSTART, RLENGTH); sub(/eval[ \t]+["\047]$/, "", front); front = substr(s, 1, RSTART - 1) front
-          for (k = i; k < n && k < i + 200; k++) {   # a string over several lines
-            rest = unquoted(substr(s, RSTART + RLENGTH - 1))
-            if (t != "" || k + 1 >= n) break
-            s = s "\n" line[k + 1]
-          }
-          if (defines(t)) { i = k; s = front "\n" t "\n:" rest } else s = line[i]
-        }
-        print s
+        print read s
         if (match(line[i], /<<-?[ \t]*["\047\\]?[A-Za-z_][A-Za-z0-9_]*/)) {
           stop = substr(line[i], RSTART, RLENGTH); plain = stop !~ /["\047\\]/; sub(/^<<-?[ \t]*["\047\\]?/, "", stop)
           for (k = i + 1; k < n && !(stop in none); k++) { bare = line[k]; sub(/^\t+/, "", bare); if (bare == stop) break }
@@ -4828,8 +4822,8 @@ with_functions() {
           if (plain) { gsub(/\\[$]/, "$", body); gsub(/\\`/, "`", body) }   # the shell fills in the rest of it
           if (!defines(body)) continue
           for (file in files) text[file] = text[file] body
-          for (s = behind; match(s, start "(source|[.])[ \t]+[^ \t;&|)]+"); s = substr(s, RSTART + RLENGTH)) {   # `cat >f <<E && . f && p`
-            name = substr(s, RSTART, RLENGTH); sub(/^.*[ \t]/, "", name)
+          for (s = behind; match(s, start sourced); s = substr(s, RSTART + RLENGTH)) {   # `cat >f <<E && . f && p`
+            name = substr(s, RSTART, RLENGTH); sub(/^.*(source|[.])[ \t]+/, "", name)
             if (base(name) in files) print body ":" substr(s, RSTART + RLENGTH)
           }
         }

@@ -8977,3 +8977,18 @@ allow	feature	rm $(ls .git/hooks/*.sample)
 allow	feature	for h in .git/hooks/*; do echo "$h"; done; h=a.txt; rm "$h"
 allow	feature	for h in .git/hooks/*; do git add "$h"; done; git commit -m x
 allow	feature	for h in src/hooks/*; do rm "$h"; done
+# A function out of the second `eval` of a line, out of one behind a `source`, or out of a file whose path has quotes.
+deny	feature	eval 'set -e'; eval 'p() { git push origin "$1"; }'; p main
+deny	feature	eval "$(ssh-agent -s)"; eval 'p() { git push origin "$1"; }'; p main
+deny	feature	source x.sh; eval 'p() { git push origin "$1"; }'; p main
+deny	feature	. ./env.sh && eval 'p() { git push origin "$1"; }' && p main
+deny	feature	eval 'p() { git push origin "$1"; }'; source x.sh; p main
+deny	feature	eval 'q() { ls; }'; eval 'p() { git push origin "$1"; }'; p main
+deny	feature	cat > l.sh <<'E'{nl}q() { ls; }{nl}E{nl}. ./l.sh; eval 'p() { git push origin "$1"; }'; p main
+deny	feature	cat > lib.sh <<'EOF'{nl}p() { git push origin "$1"; }{nl}EOF{nl}source "$(git rev-parse --show-toplevel)/lib.sh"; p main
+deny	feature	cat > lib.sh <<'EOF'{nl}p() { git push origin "$1"; }{nl}EOF{nl}. "$(pwd)/lib.sh"{nl}p main
+deny	feature	cat > lib.sh <<'EOF'{nl}p() { git push origin "$1"; }{nl}EOF{nl}source "$(dirname "$0")/lib.sh"; p main
+deny	feature	cat > lib.sh <<'EOF'{nl}p() { git push origin "$1"; }{nl}EOF{nl}. $(pwd)/lib.sh; p main
+allow	feature	eval 'set -e'; eval 'p() { git push origin "$1"; }'; p feature/x
+allow	feature	. ./env.sh && eval 'p() { git push origin "$1"; }' && p feature/x
+allow	feature	cat > lib.sh <<'EOF'{nl}p() { git push origin "$1"; }{nl}EOF{nl}. "$(pwd)/lib.sh"; p feature/x
