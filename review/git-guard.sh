@@ -998,7 +998,7 @@ ends_in_n='[[:space:]]["'"'"']?-[aeiopqsvz]*n[aeiopqsvz]*([cCFmStu][^)`;|&}]*)?[
 #   changed                     printed first: a shell gets a text of the command that another program has changed
 #   exports <words>             an `export HUSKY`, a * for a `set -a`, and a - for a `set +a`. Nothing else that the line sets counts
 #   body and bodied             around the body of a function: what it exports counts only where the function is called
-#   unread <words>              a call of such a function behind the first 300 lines of this kind
+#   aside unread <words>        a call of such a function behind the first 300 lines of this kind
 #   unhooks                     a loop, a sum or a builtin such as `printf -v` gives a variable of the hook another value
 # read_commands <text> <cautious> <reacts> [1]: the switches are arguments, because a function sees the variables of its callers. With
 # the 1, every simple command is a run, and a file that it reads or writes is a `<` or a `>` and the name of the file in it.
@@ -1226,23 +1226,24 @@ read_commands() {
     if (sets && !keep) { if (length(line) > 2000 || ++setters > (sets == 2 ? 1000 : 300)) { late = length(line) <= 2000 && line ~ switched; sets = 0 } else free++ }
     if (keep && (varies || program == "ln" || program ~ takes_command) && ++varied <= 300) free++   # a cheap one: most are no command that is judged here
     # Behind a switch of a hook manager, a path may be a script that the command wrote.
+    by_path = 0
     if (line ~ /\037\034?(HUSKY|LEFTHOOK|SKIP|OVERCOMMIT)/) a_switch = 1
-    else if (a_switch && !keep && line ~ /^(\037(do|then|else|elif|if|while|until|time|!|\{))*\037\034?[^\037=]*\/[^\037]*(\037|$)/ && ++by_path <= 100) { keep = 2; free++ }
+    else if (a_switch && !keep && !sets && !all && line ~ /^(\037(do|then|else|elif|if|while|until|time|!|\{))*\037\034?[^\037=]*\/[^\037]*(\037|$)/ && ++paths <= 100) by_path = 1
     later = program in soon && !(place(program) in prints); if (later) { keep = 1; free++ }
     # A line that only the rules about hooks need. It takes nothing from a limit: behind it the others are read as without it. It may
     # name no hook, because a `cd` in front of it or the folder of the session does.
-    aside = late || !keep && !sets && !all && hooks && (program ~ /^(chmod|unlink|trash|truncate)$/ || line ~ /\037([^\037]*\/)?find\037(.*\037)?(-delete|([^\037]*\/)?(chmod|unlink|trash|truncate))(\037|$)/)
+    aside = late || by_path || !keep && !sets && !all && hooks && (program ~ /^(chmod|unlink|trash|truncate)$/ || line ~ /\037([^\037]*\/)?find\037(.*\037)?(-delete|([^\037]*\/)?(chmod|unlink|trash|truncate))(\037|$)/)
     if (aside) { free++; if (count > 5000) line = about_hooks(line) }
     if (!keep && !sets && !all && line ~ /\037(export|declare|typeset|local|set|setopt)\037/ && (bare = exports()) != "") { out[++m] = "exports" bare; for_hooks[m]; free++ }
     if (keep || sets || aside || (all && line)) {
       # A `cd` before a pipe moves nothing after it. In the last part of a pipe it does in zsh and not in bash, so
       # there it is a chain of its own that may not run.
-      moves = line ~ /^(\037(do|then|else|elif|if|while|until|time(\037-p)?|!|\{|command|builtin|noglob|nocorrect|repeat\037[^\037]*|[A-Za-z_][A-Za-z0-9_]*=[^\037]*))*\037(cd|pushd|popd)(\037|$)/
+      moves = !aside && line ~ /^(\037(do|then|else|elif|if|while|until|time(\037-p)?|!|\{|command|builtin|noglob|nocorrect|repeat\037[^\037]*|[A-Za-z_][A-Za-z0-9_]*=[^\037]*))*\037(cd|pushd|popd)(\037|$)/
       if (moves && after == "|") { out[++m] = "("; free += 2 }
       piped = moves && from_pipe && after != "|" ? "." (++chains) : ""
       out[++m] = (aside ? "aside\037" : "run\037") outer chain piped "\037" (after == "&" && !piped); rest[m] = inert line
       sure[m] = piped || !fresh || block ? 0 : outer == "" ? 2 : 1
-      if (keep == 1 && (varies || line ~ ("\037\034?([^\037]*\/)?(git|gh|curl|eval)\037|" shell "\037|\037(cd|pushd)\037.*[$]"))) kept[m]
+      if (keep && (varies || line ~ ("\037\034?([^\037]*\/)?(git|gh|curl|eval)\037|" shell "\037|\037(cd|pushd)\037.*[$]"))) kept[m]
       if ((second || (adds && line ~ /\037printf\037-v/)) && line ~ /[$]/) kept[m]
       if (line ~ switched || (hooks && line ~ /[$]/ && (aside || line ~ /\037([^\037]*\/)?(rm|mv)\037/))) for_hooks[m]
       if (later) { kept[m]; helper[m] = program }
@@ -1325,7 +1326,7 @@ read_commands() {
       if (out[k] ~ /^text/) continue
       x = out[k]; if ((!plain || x ~ /^aside/) && ++asides > 1000 && given !~ /hook|husk/) continue
       if (k in sure) sub(/^(run|aside)\037/, "&" outer chain ".", x)
-      out[++m] = x; if (x !~ /^((aside|with|exports)\037|(unhooks|bod(y|ied))$)/ && plain) replayed++; free++
+      out[++m] = x; if (x !~ /^(aside|(with|exports)\037|(unhooks|bod(y|ied))$)/ && plain) replayed++; free++
       if (k in sure) { sure[m] = sure[k]; rest[m] = rest[k] }
       if (k in kept && plain) kept[m]; else if (k in kept || k in for_hooks) for_hooks[m]
       # A function that is made below the body which calls it. The limits are for the time.
@@ -1425,7 +1426,12 @@ read_commands() {
     end_command(); sums = 0; while (nested > nests[d]) end_loop()
     gives = all_of(); closed = kinds[d] == "(" ? gives : 0
     feed = feeds_of[d]; takes = takes_of[d]; targets = targets_of[d]; program = programs[d]
-    if (out[m] == "(") m--; else out[++m] = ")"
+    if (out[m] == "(") m--
+    else {   # around asides alone it is one of them, and no limit counts it
+      for (k = m; k > own_at[d] && out[k] ~ /^(aside|exports\037|bod(y|ied)$)/; k--) if (out[k] == "aside )") k = own_ends[k]
+      out[++m] = ")"
+      if (k == own_at[d]) { own_ends[m] = k; free += 2; for (; k <= m; k++) if (out[k] !~ /^aside/) out[k] = "aside " out[k] }
+    }
     if (fills[d]) rest[fills[d]] = rest[fills[d]] "\035" (length(items[d]) > 2000 ? "$\035" : items[d])
     q = quotes[d]; word = words[d]; part = ""; has = haves[d]; line = lines[d]; keep = keeps[d]; has_env = has_envs[d]; redirect = redirects[d]
     outer = outers[d]; chain = inner[d]; script = scripts[d]; block = blocks[d]; fresh = freshes[d]; leads = leadses[d]
@@ -2077,7 +2083,7 @@ hooked=$'(^|[^A-Za-z0-9_-])(-c|--config|--config-env)([[:space:]\036=]*)["\']?[C
 # What only the rules about hooks and about the first push of a new repo need runs in a process of its own, where aside is 1. So
 # nothing that it sets, counts or looks up reaches the commands behind it. Only a refusal comes out, and which switches of a hook
 # manager are exported. At a limit it ends with 1.
-aside=0 asides=0
+aside=0 asides=0 worked_out=0
 only_refuses() { # only_refuses <function> <words>, up to 100 times
   local told status
   (( ! aside )) || { "$@"; return; }
@@ -2090,9 +2096,9 @@ only_refuses() { # only_refuses <function> <words>, up to 100 times
     *) broken "$no_program" ;;
   esac
 }
-known_aside() { # known, for such a rule
+known_aside() { # known, for such a rule, up to 200 times
   filled=$1
-  [[ $1 == *[\$\`]* ]] || return 0
+  [[ $1 == *[\$\`]* ]] && (( ++worked_out <= 200 )) || return 0
   filled=$(lookups=0 again=0; give_up() { builtin exit; }; known "$1"; printf '%s.' "$filled"); filled=${filled%.}
 }
 fill() { # known, for a word as read_commands prints it: a \034 in front stays there
@@ -2602,7 +2608,7 @@ change_folder() {
 # to ask git in: a folder that is not there yet is in the repo around it, unless the command makes a repo there, and one
 # that only a run would tell is judged like the last one whose path is known.
 # After the first turn of a loop, each question to git and each word judged counts, so that the hook ends in time.
-again=0 asked=0 again_words=0 aside_words=0
+again=0 asked=0 again_words=0 aside_words=0 switch_lines=0 values_read=''
 ask() { (( ! again || ++asked <= 100 )) || give_up; }
 looked=$'\001' spot='' absent='' moved_trees=() moved_to=() moved_in=() moved_by=() moved_dash=()
 look() {
@@ -3465,7 +3471,7 @@ turns_off() { [[ $1 =~ $no_hooks && ! $1 =~ ^SKIP[+]?=(0|false)$ ]]; }   # a scr
 is_exported() { [[ $exported_names == *" $1 "* || $exported_names == *' * '* ]]; }
 export_name() { # export_name <NAME, NAME=value or a *>
   local name=set_$1
-  exported_names+=" ${1%%[+=]*} "
+  [[ $exported_names == *" ${1%%[+=]*} "* ]] || exported_names+=" ${1%%[+=]*} "
   if is_name "$1"; then filled=$1=${!name}; else known_aside "$1"; fi
   ! turns_off "$filled" || skips_hooks=2
 }
@@ -4319,6 +4325,57 @@ fill_text() {
 # The second reading leaves them for the text itself, which may set them.
 fill_outer() { if [[ $1 == *\$* ]] && letters "$1" && (( ! cautious && long <= 2000 )); then known "$1"; else filled=$1; fi; }
 
+# What one of the lines `body`, `bodied` and `exports` in words says about the switches that are exported.
+judge_switches() {
+  local each=''
+  case ${words[0]} in
+    body) bodies+=("$skips_hooks$exported_names") ;;
+    bodied)
+      (( ${#bodies[@]} )) || return 0
+      each=${bodies[${#bodies[@]}-1]} skips_hooks=${each:0:1} exported_names=${each:1}; unset "bodies[${#bodies[@]}-1]" ;;
+    *) for each in "${words[@]:1}"; do if [[ $each == - ]]; then exported_names=${exported_names//' * '/}; else export_name "${each#"$loose"}"; fi; done ;;
+  esac
+}
+# The line at `at` and those right behind it that only the rules about hooks need. They have limits of their own, behind which the name
+# of a hook is enough. Then the line there becomes a `past` with the last of them, so that the next turns of a loop go by.
+judge_asides() {
+  local from=$at first=$at full=0 was given rest words each
+  while :; do
+    was='' given=() rest=()
+    for (( ; at < ${#lines[@]}; at++ )); do
+      [[ ${lines[at]} == aside* ]] || break
+      (( aside_words <= 3000 )) || { full=1; may_name_hook "${lines[at]}" || continue; }
+      IFS=$'\037' read -ra words <<<"${lines[at]}"$'\037'
+      (( aside_words <= 3000 )) || { rest+=("${words[@]:1}"); continue; }
+      (( aside_words += ${#words[@]} + 3 )); given+=("${words[@]:1}")
+      if [[ ${words[0]} == aside ]]; then was+=run${lines[at]#aside}$'\n'; else was+=${lines[at]#aside }$'\n'; fi
+    done
+    if [[ -n $was ]] && { [[ $skips_hooks$around != 00 || $was =~ HUSKY|LEFTHOOK|SKIP|OVERCOMMIT|exports ]] || may_name_hook "$was"; }; then
+      chain=$within only_refuses judge '' "${was%$'\n'}" || { full=1; rest+=("${given[@]}"); }
+    fi
+    (( ! ${#rest[@]} )) || judge_unread "${rest[@]}"
+    [[ ${lines[at]:-} =~ ^(exports|body|bodied) ]] || break
+    IFS=$'\037' read -ra words <<<"${lines[at]}"$'\037'; judge_switches
+    (( ++at, ++switch_lines <= 300 )) || full=1
+  done
+  (( at-- )); (( full )) || return 0
+  if (( ${#loop_at[@]} )); then   # a later value of the loop may name a hook
+    rest=(); [[ $values_read == "$here ${#values[@]}" ]] || rest=("${values[@]}")
+    values_read="$here ${#values[@]}"
+    for (( ; from <= at; from++ )); do
+      [[ ${lines[from]} == *\$* ]] || continue
+      IFS=$'\037' read -ra words <<<"${lines[from]}"$'\037'
+      for each in "${words[@]:1}"; do
+        [[ $each == *\$* ]] || continue
+        (( ${#each} <= 500 )) || each=${each%%\$*}\*
+        while [[ $each =~ [$]([A-Za-z0-9_]+|[{][^}]*[}]) ]]; do each=${each/"${BASH_REMATCH[0]}"/*}; done
+        rest+=("$each")
+      done
+    done
+    judge_unread "${rest[@]}"
+  fi
+  lines[first]="past $at"
+}
 # Every command in the text $1, or in the lines $2 that read_commands gave for one, and in the text it hands to a shell. The commands
 # of a loop are judged once for each value of its variable. pushed holds the folders that `popd` goes back to, each after a \035.
 judge() {
@@ -4337,17 +4394,8 @@ judge() {
   fi
   while IFS= read -r line; do lines+=("$line"); done <<<"$commands"
   for (( at = 0; at < ${#lines[@]}; at++ )); do
+    case ${lines[at]} in aside* | exports* | body | bodied) judge_asides; continue ;; past*) at=${lines[at]#* }; continue ;; esac
     IFS=$'\037' read -ra words <<<"${lines[at]}"$'\037'   # `read` drops an empty last field
-    if [[ ${words[0]:-} == aside* ]]; then   # a line that only the rules about hooks need, and those right behind it
-      was='' given=()
-      while [[ ${words[0]:-} == aside* ]] && (( (aside_words += ${#words[@]} + 3) <= 3000 )); do
-        if [[ ${words[0]} == aside ]]; then was+=run${lines[at]#aside}$'\n'; else was+=${lines[at]#aside }$'\n'; fi
-        given+=("${words[@]:1}"); IFS=$'\037' read -ra words <<<"${lines[++at]:-}"$'\037'
-      done
-      if [[ -z $was ]]; then judge_unread "${words[@]:1}"
-      elif (( at-- )); [[ $was =~ HUSKY|LEFTHOOK|SKIP|OVERCOMMIT|exports ]] || may_name_hook "$was"; then chain=$within only_refuses judge '' "${was%$'\n'}" || judge_unread "${given[@]}"; fi
-      continue
-    fi
     [[ ${words[0]:-} == unhooks || ${words[0]:-} == with ]] || (( ! again || (again_words += ${#words[@]} + 3) <= 12000 )) || give_up
     case ${words[0]:-} in
       '(') outer+=("$here"$'\036'"$left"$'\036'"$pushed"$'\036'"$cd_in"$'\036'"$cd_from"$'\036'"$cd_gone"$'\036'"$cd_past"$'\036'"$astray"$'\036'$skips_hooks$'\036'"$exported_names"); continue ;;
@@ -4360,13 +4408,6 @@ judge() {
       changed) deny "$changed_text" ;;
       unhooks) stays_hooked; continue ;;
       unread) judge_unread "${words[@]:1}"; continue ;;
-      body) bodies+=("$skips_hooks$exported_names"); continue ;;
-      bodied) each=${bodies[${#bodies[@]}-1]} skips_hooks=${each:0:1} exported_names=${each:1}; unset "bodies[${#bodies[@]}-1]"; continue ;;
-      exports)
-        for each in "${words[@]:1}"; do
-          if [[ $each == - ]]; then exported_names=${exported_names//' * '/}; else export_name "${each#"$loose"}"; fi
-        done
-        continue ;;
       with) for each in "${words[@]:1}"; do known_aside "${each#"$loose"}"; ! turns_off "$filled" || with=1; done; continue ;;
       args)   # the words of the function around this call wait in callers, and its switch in switches
         given=()
@@ -4705,10 +4746,10 @@ judge() {
             if [[ -n $filled ]]; then words[k]=$filled k=$((k - 1)); continue; fi
           fi
           (( ! sets )) || [[ ! ${words[k]##*/} =~ ^(chmod|unlink|trash|truncate|find)$ ]] || judge_hooks "${words[k]##*/}" "${words[@]:k+1}"
-          (( ! aside )) || break
           if (( sets )) && [[ ${words[k]} =~ ^(source|[.]|.*/.*)$ ]]; then
             runs=${words[k]}; [[ $runs == */* ]] || { runs=${words[k+1]:--}; for each in $switch_texts; do ! is_exported "$each" || ! is_written "$runs" || skips_hooks=2; done; }
           fi
+          (( ! aside )) || break
           (( ! sets )) || [[ ${words[k]##*/} != ln ]] || note_link "${words[@]:k+1}"
           (( ! sets )) || [[ ! ${words[k]##*/} =~ ^(ln|cp|install|ditto|rsync|dd|cat|hash)$ ]] || note_twin "${words[@]:k+1}"
           (( ! sets )) || [[ ! ${words[k]##*/} =~ $takes_command ]] || judge_words "$here" "${words[k]##*/}" "${words[@]:k+1}"; sets=0 ;;

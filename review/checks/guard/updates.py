@@ -8,7 +8,7 @@ from pushes import PROTECTED
 from shared import GH_PR, GITHUB, Command, Effect, Note, api_call, asks_for_help, first_call, flags_and_words, sent
 
 RULES = 'what main, master and dev take in, PRs into main, the variables of the git hook'
-LEAST = (39, 20)
+LEAST = (41, 21)
 # The calls that hold no forbidden command, beside the twins.
 HARMLESS = ()
 
@@ -23,6 +23,8 @@ CALLS = {
     'update-ref': ('git update-ref refs/heads/main feature/x', 'git update-ref refs/heads/main origin/main'),
     'symbolic-ref': ('git symbolic-ref refs/heads/main refs/heads/feature/x', 'git symbolic-ref refs/heads/feature/y refs/heads/feature/x'),
     'branch -M': ('git branch -M main', 'git branch -M feature/y'),
+    'branch -M behind a long loop about hooks': ('for i in ' + 'a ' * 300 + '; do ' + 'export SKIP; ' * 8 + 'done; B=main; git branch -M $B',
+                                                 'for i in ' + 'a ' * 300 + '; do ' + 'export SKIP; ' * 8 + 'done; B=feature/y; git branch -M $B'),
     'branch -C': ('git branch -C dev', 'git branch -C feature/y'),
     'PR into main': ('gh pr create --base main -t x -b y', 'gh pr create --base dev -t x -b y'),
     'PR moved to main': ('gh pr edit 5 -B main', 'gh pr edit 5 -B dev'),

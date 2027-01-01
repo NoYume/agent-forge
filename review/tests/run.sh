@@ -610,6 +610,14 @@ $(times "echo $(fill x 300)
 # Behind 300 values, a switch counts and what stands beside it does not.
 quick "a switch behind 300 values" deny "export HUSKY; $(times 'A=x; ' 301) HUSKY=0; git commit -m x"
 quick "a value beside a switch behind 300 others" deny "B=main; $(times 'A=x; ' 301) [ "\$D" ] && { B=fix/a HUSKY=1; }; git push origin "\$B""
+# What only the rules about hooks need takes nothing from the limits of the others, also when a loop comes back to it.
+quick "8 exports in each of 300 turns, and a branch renamed to main" deny "cd ../with_dev && for i in $(times 'a ' 300); do $(times 'export SKIP; ' 8) done; B=main; git branch -M \$B"
+quick "a chmod of 1000 files in each of 300 turns, and a branch renamed to main" deny "cd ../with_dev && ls .git/hooks; for i in $(times 'a ' 300); do $(times 'chmod u+x a; ' 1000) done; B=main; git branch -M \$B"
+quick "20 scripts in each of 300 turns behind a switch, and a branch renamed to fix/a" allow "cd ../with_dev && export HUSKY=1; for i in $(times 'a ' 300); do $(times './c.sh; ' 20) done; B=fix/a; git branch -M \$B"
+quick "60 times a chmod in parentheses, and a branch renamed to main" deny "cd ../with_dev && ls .git/hooks; $(times '(chmod u+x a); ' 60) B=main; git branch -M \$B"
+# Behind its own limits a loop goes by, unless one of its values may name a hook.
+quick "a hook at the end of a loop with a chmod of 120 files" deny "cd .git/hooks; for f in $(times 'a ' 120) pre-commit; do chmod -x \"\$f\"; done"
+quick "a loop with a chmod of 120 files, and a commit of a hook's file" allow "for f in $(times 'a ' 120); do chmod 644 \"\$f\"; done; git add .husky/pre-commit && git commit -m x"
 # A command that is too long and only names a folder called hooks passes, unless it may take a hook away.
 quick "40 commits looked up, and a find in a folder called hooks" allow "$(times 'x=$(git log -1 --format=%h a); ' 40) find src/hooks -type f"
 quick "40 folders with an rm in each, and a cd into one called hooks" allow "$(times '(cd p && rm -rf dist); ' 40) cd src/hooks && ls"
