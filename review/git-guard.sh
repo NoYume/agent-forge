@@ -1219,6 +1219,9 @@ read_commands() {
     if (sets == 2) line = keep ? line : substr(line, 1, 2000)   # the name of the array is enough
     if (sets && !keep) { if (length(line) > 2000 || ++setters > (sets == 2 ? 1000 : 300)) { late = length(line) <= 2000 && line ~ switched; sets = 0 } else free++ }
     if (keep && (varies || program == "ln" || program ~ takes_command) && ++varied <= 300) free++   # a cheap one: most are no command that is judged here
+    # Behind a switch of a hook manager, a path may be a script that the command wrote.
+    if (line ~ /\037\034?(HUSKY|LEFTHOOK|SKIP|OVERCOMMIT)/) a_switch = 1
+    else if (a_switch && !keep && line ~ /^(\037(do|then|else|elif|if|while|until|time|!|\{))*\037\034?[^\037=]*\/[^\037]*(\037|$)/ && ++by_path <= 100) { keep = 2; free++ }
     later = program in soon && !(place(program) in prints); if (later) { keep = 1; free++ }
     # A line that only the rules about hooks need. It takes nothing from a limit: behind it the others are read as without it. It may
     # name no hook, because a `cd` in front of it or the folder of the session does.
@@ -1233,7 +1236,7 @@ read_commands() {
       piped = moves && from_pipe && after != "|" ? "." (++chains) : ""
       out[++m] = (aside ? "aside\037" : "run\037") outer chain piped "\037" (after == "&" && !piped); rest[m] = inert line
       sure[m] = piped || !fresh || block ? 0 : outer == "" ? 2 : 1
-      if (keep && (varies || line ~ ("\037\034?([^\037]*\/)?(git|gh|curl|eval)\037|" shell "\037|\037(cd|pushd)\037.*[$]"))) kept[m]
+      if (keep == 1 && (varies || line ~ ("\037\034?([^\037]*\/)?(git|gh|curl|eval)\037|" shell "\037|\037(cd|pushd)\037.*[$]"))) kept[m]
       if ((second || (adds && line ~ /\037printf\037-v/)) && line ~ /[$]/) kept[m]
       if (line ~ switched || (hooks && line ~ /[$]/ && (aside || line ~ /\037([^\037]*\/)?(rm|mv)\037/))) for_hooks[m]
       if (later) { kept[m]; helper[m] = program }
@@ -4136,7 +4139,8 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
     commit | am | cherry-pick | revert | merge | rebase | pull | push)
       # Giving a step up starts no hook, and a pull that only moves the branch makes no commit.
       if [[ "$1 ${2:-} $#" =~ ^(merge|rebase)\ --(abort|quit)\ 2$ || ( $1 == pull && " $* " == *' --ff-only '* && ! " $* " =~ \ --(no-ff?|ff)\  ) ]]; then :
-      elif (( skips_hooks )); then deny "$skipped_hooks"; fi ;;
+      elif (( skips_hooks )); then deny "$skipped_hooks"; fi
+      [[ ${may_run:-} != lines ]] || hooked_text=1 ;;
   esac
   case ${1:-} in
     commit | am | citool | quiltimport | cherry-pick | revert) look "$aim"; judge_commit "$@"; (( cautious )) || judge_commit "$1" "${whole[@]}" ;;   # zsh cuts no variable
@@ -4295,6 +4299,7 @@ fill_outer() { if [[ $1 == *\$* ]] && letters "$1" && (( ! cautious && long <= 2
 judge() {
   local loose_words commands status line words raw split name named out each whole joined sure sets names runner in_env bare was from_array k within=$chain chain=$chain outer=() first handed switched=$skips_hooks with=0
   local around=${cleared:-0} cleared   # 1 where git starts without the variables of the session
+  local runs=''   # the script that the last command runs, or a - for its input
   local far=''   # 1 when the last command is an `ssh` to another machine, for the heredoc that it reads
   local lines=() bodies=() at given=() values=() loop_at=() loop_name=() loop_next=() loop_end=() loop_from=() loop_full=()
   local sets_one='\$\{[A-Za-z_][A-Za-z0-9_]*:?='   # `: ${B:=main}`
@@ -4378,11 +4383,12 @@ judge() {
     fi
     if [[ ${words[0]} == text* ]]; then
       each=$on_host; [[ ${words[0]} != text-ssh || -z $far ]] || on_host=1
+      [[ $skips_hooks == 2 || -n $runs ]] || skips_hooks=$switched   # the switch of a command that reads no text
       judge_apart "${words[2]:-}" lines; on_host=$each
       [[ ${words[0]}$exported != text2 || ! $anywhere =~ $sources ]] || skips_hooks=2
       continue
     fi
-    far='' joined=${words[2]} sure=${words[3]} words=("${words[@]:4}")
+    far='' runs='' joined=${words[2]} sure=${words[3]} words=("${words[@]:4}")
     [[ $joined$sure == [01][012] ]] || give_up   # bash runs a `$( )` in what it takes for a number, so no text may get there
     [[ -z $within ]] || (( sure = sure && inside ))   # sure to run if the text around it does
     handed=''
@@ -4467,6 +4473,7 @@ judge() {
             known_aside "${words[k]}"
             if turns_off "$filled"; then
               skips_hooks=$(( names == 2 || skips_hooks == 2 ? 2 : 1 ))
+              [[ ${may_run:-} != lines ]] || switch_texts+=" ${words[k]%%[+=]*}"
             fi
             # With no command behind it, it sets a variable of the shell, which git gets when its name is exported.
             name=${words[k]%%[+=]*}
@@ -4623,10 +4630,11 @@ judge() {
           (( ! ${#there[@]} )) || { on_host=1; judge_words "$here" ssh "${there[@]}"; }
           judge_apart "$whole"; on_host=$outside far=$was; break ;;
         sh | bash | zsh | dash | ksh | fish | */sh | */bash | */zsh | */dash | */ksh | */fish)
-          given=()   # the `-c`: the string behind it is the first word that is no option and no value of `-o`
+          given=() runs=-   # the `-c`: the string behind it is the first word that is no option and no value of `-o`
           for (( k++; k < ${#words[@]}; k++ )); do
-            if [[ ${words[k]} =~ ^-[a-zA-Z]*c[a-zA-Z]*$ ]]; then given=("${words[k]}")
-            elif (( ${#given[@]} )) && [[ ${words[k]} != [-+]* && ${words[k-1]} != [-+]*[oO] ]]; then fill_outer "${words[k]}"; judge_inside "$filled"; break; fi
+            if [[ ${words[k]} =~ ^-[a-zA-Z]*c[a-zA-Z]*$ ]]; then given=("${words[k]}") runs=''
+            elif (( ${#given[@]} )) && [[ ${words[k]} != [-+]* && ${words[k-1]} != [-+]*[oO] ]]; then fill_outer "${words[k]}"; judge_inside "$filled"; break
+            elif [[ $runs == - && ${words[k]} != [-+]* ]]; then runs=${words[k]}; fi
           done
           break ;;
         *[\$\`]*)
@@ -4673,14 +4681,22 @@ judge() {
           fi
           (( ! sets )) || [[ ! ${words[k]##*/} =~ ^(chmod|unlink|trash|truncate|find)$ ]] || judge_hooks "${words[k]##*/}" "${words[@]:k+1}"
           (( ! aside )) || break
+          if (( sets )) && [[ ${words[k]} =~ ^(source|[.]|.*/.*)$ ]]; then
+            runs=${words[k]}; [[ $runs == */* ]] || { runs=${words[k+1]:--}; for each in $switch_texts; do ! is_exported "$each" || ! is_written "$runs" || skips_hooks=2; done; }
+          fi
           (( ! sets )) || [[ ${words[k]##*/} != ln ]] || note_link "${words[@]:k+1}"
           (( ! sets )) || [[ ! ${words[k]##*/} =~ ^(ln|cp|install|ditto|rsync|dd|cat|hash)$ ]] || note_twin "${words[@]:k+1}"
           (( ! sets )) || [[ ! ${words[k]##*/} =~ $takes_command ]] || judge_words "$here" "${words[k]##*/}" "${words[@]:k+1}"; sets=0 ;;
       esac
     done
+    if [[ -n $runs && -n $hooked_text && $skips_hooks$cleared != 00 ]] && is_written "$runs"; then (( skips_hooks )) || stays_hooked; deny "$skipped_hooks"; fi
   done
   return "$status"
 }
+# Whether a shell that runs $1 may read a text of this command: its input, or a file whose name stands in the command twice. hooked_text is
+# 1 once such a text has a command of git that starts hooks, and switch_texts holds the switches that a text sets.
+hooked_text='' switch_texts=''
+is_written() { [[ $1 == - || $anywhere == *"${1##*/}"*"${1##*/}"* ]]; }
 # Whether each word of the array that the element $1 is from sets a variable that starts no program and that git doesn't read.
 # Only for an element alone, because `${e[$i]##*=}` leaves another word. When $2, the element as written, stands without quotes,
 # each piece between the blanks of a word has to be one.
