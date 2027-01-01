@@ -9116,3 +9116,25 @@ allow	feature	overcommit --sign pre-commit
 allow	feature	overcommit --run
 allow	feature	git commit -m "chore: run overcommit in ci"; git push -u origin feature/x
 allow	feature	pip uninstall -y pre-commit && git commit -m x
+# git's other answers for the folder of the hooks, also in backticks and without its errors.
+deny	feature	rm $(git rev-parse --git-path hooks 2> /dev/null)/pre-commit
+deny	feature	rm -rf "`git rev-parse --git-common-dir 2>/dev/null`/hooks"
+deny	feature	H=$(git config core.hooksPath); chmod -x "$H"/*
+deny	feature	rm .git/hooks/update
+deny	feature	rm `git rev-parse --git-path hooks`/pre-commit
+deny	feature	rm -rf "`git rev-parse --git-dir`/hooks"
+deny	feature	cd `git rev-parse --git-path hooks` && rm pre-commit
+deny	feature	find `git rev-parse --git-path hooks` -type f -delete
+deny	feature	rm "$(git rev-parse --git-path hooks 2>/dev/null)/pre-commit"
+deny	feature	G=$(git rev-parse --git-dir 2>/dev/null) || exit 1; rm -f "$G"/hooks/*
+deny	feature	G=$(git rev-parse --git-dir 2>/dev/null) || exit 1; rm -rf "$G/hooks"
+deny	feature	HOOK=$(git rev-parse --git-path hooks/pre-commit 2>/dev/null); mv "$HOOK" "$HOOK.off"
+deny	feature	rm "$(git config core.hooksPath)/pre-commit"
+deny	feature	H=$(git config --get core.hooksPath); rm "$H/pre-commit"
+deny	feature	cd "$(git config core.hooksPath)" && rm pre-commit
+deny	feature	rm -rf .git/modules/sub/hooks
+deny	feature	rm -f .git/modules/sub/hooks/*
+allow	feature	rm -rf .claude/worktrees/git-hooks
+allow	feature	rm -rf "$(git rev-parse --show-toplevel 2>/dev/null)/dist"
+allow	feature	H=$(git config core.hooksPath); echo "$H"; rm -rf dist
+allow	feature	rm -f git-hooks/README.md

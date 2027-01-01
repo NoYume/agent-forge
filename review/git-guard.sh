@@ -3466,10 +3466,10 @@ export_name() { # export_name <NAME, NAME=value or a *>
 # A file that this shell runs itself. Only there an `export` in a text reaches the commands behind it. `git add . && ...` is none.
 sources='(^|[[:space:];&|({\\"'"'"'])(eval[[:space:]][^;&|]*[$`]|(source|\.)[[:space:]]+[^-;&|)>[:space:]])'
 # The file of a hook, and the folder that holds them all.
-hook_file='((^|[/ ])(\.husky|\.?git-?hooks)|(\.git|git-path|-dir\))[/ ]hooks)\)?(/((pre|post|commit|prepare|applypatch|reference)-[a-z*-]+|[a-z_/-]*[{].*|[a-z-]*[*?[][][a-z*?!-]*|_|_/[a-z*-]+))?\)?$'
+hook_file='((^|[/ ])(\.husky|\.git-?hooks|core\.hooks[Pp]ath)|(\.git(/modules/[^ ]+)?|git-path|-dir\))[/ ]hooks)\)?(/((pre|post|commit|prepare|applypatch|reference)-[a-z*-]+|update|sendemail-validate|[a-z_/-]*[{].*|[a-z-]*[*?[][][a-z*?!-]*|_|_/[a-z*-]+))?\)?$'
 # A project has other folders called hooks. In a plain one only the names that git runs count, also in front of a brace, and as the
 # first one in it.
-hook_file+='|(^|[/ ])hooks\)?/[{]?((pre|post)-[{]?(commit|push|rebase|merge|merge-commit|checkout|rewrite|applypatch|auto-gc|receive|update|index-change)|(prepare-)?commit-msg|applypatch-msg|reference-transaction)(\*|[{,].*)?\)?$'
+hook_file+='|(^|[/ ])(git-?)?hooks\)?/[{]?((pre|post)-[{]?(commit|push|rebase|merge|merge-commit|checkout|rewrite|applypatch|auto-gc|receive|update|index-change)|(prepare-)?commit-msg|applypatch-msg|reference-transaction)(\*|[{,].*)?\)?$'
 # A substitution that prints names.
 prints_names='[(`] *(ls|find|fd|echo|printf|git ls-files) '
 may_name_hook() { near_hooks "$here/$1" || [[ $1 == *[\$\`*?[{]* ]]; }
@@ -3608,10 +3608,15 @@ finds_away() {
 }
 # Whether the path $1 is such a file or folder, also with a `.`, a `..` or a second `/` in it, or when a pattern in it can stand for one.
 names_hook() {
-  local part parts each path='' other='' in_hooks='^(.*(hooks\)?|\.husky)/[a-z_-]*)[$`](.*)$' ending='[])}`[:alnum:]_](\.[[:alnum:]]+)$'
+  local part parts each path='' other='' in_hooks='^(.*(hooks([Pp]ath)?\)?|\.husky)/[a-z_-]*)[$`](.*)$' ending='[])}`[:alnum:]_](\.[[:alnum:]]+)$'
+  if [[ $1 == *[\$\`]* ]]; then   # git's answer, also in backticks and without its errors
+    each=${1//\`/)} each=${each//2>\/dev\/null/}; each=${each//2> \/dev\/null/}
+    while [[ $each == *' )'* ]]; do each=${each// )/)}; done
+    set -- "$each"
+  fi
   [[ ! $1 =~ $hook_file ]] || return 0
   if [[ $1 =~ $in_hooks ]]; then   # a name there that only a run would tell may be each of them
-    path=${BASH_REMATCH[1]}\* each=${BASH_REMATCH[3]}
+    path=${BASH_REMATCH[1]}\* each=${BASH_REMATCH[4]}
     [[ ! $each =~ $ending ]] || path+=${BASH_REMATCH[1]}
     set -- "$path"; path=''
     [[ ! $1 =~ $hook_file ]] || return 0
