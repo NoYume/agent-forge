@@ -9098,3 +9098,13 @@ allow	feature	HUSKY=0 npm ci; git commit -F - <<'E'{nl}fix: a{nl}{nl}git push af
 allow	feature	cat > ci.sh <<'E'{nl}export HUSKY=0{nl}npm ci{nl}E{nl}git add . ci.sh && git commit -m x
 allow	feature	cat > c.sh <<'E'{nl}git log{nl}E{nl}env -i PATH="$PATH" bash c.sh
 allow	feature	cat > t.sh <<'E'{nl}PASS=0; SKIP=0{nl}git init -q a; git -C a commit --allow-empty -m x{nl}E{nl}bash t.sh
+# Only the variables that carry the session's hook count.
+deny	feature	if true; then GIT_CONFIG_COUNT[0]=0; fi; git commit -m x
+deny	feature	A=1 GIT_CONFIG_COUNT[0]=0; git commit -m x
+allow	feature	( [[ -n $X && $GIT_CONFIG_COUNT = 3 ]] && git commit -m x )
+allow	feature	for GIT_CONFIG_GLOBAL in a b; do git commit -m x; done
+allow	feature	printf -v GIT_CONFIG_GLOBAL %s /tmp/x; export GIT_CONFIG_GLOBAL; git commit -m x
+allow	feature	mapfile -t GIT_CONFIG_FILES < list; git add -A; git commit -m x
+allow	feature	for GIT_CONFIG_GLOBAL in /dev/null; do git config --list; done
+allow	feature	(( GIT_CONFIG_COUNT != 0 )) && git commit -m x
+allow	feature	for ((i=0; i<GIT_CONFIG_COUNT; ++i)); do k=GIT_CONFIG_KEY_$i; echo "${!k}"; done; git status
