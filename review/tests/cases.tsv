@@ -8891,3 +8891,6 @@ deny	feature	f() { git status; }; [ "$D" ] && f() { set -a; B=fix/a; }; B=main; 
 deny	main	f() { SKIP=x; cd ../feature; }; [ "$D" ] && f; git commit -m x
 allow	feature	f() { SKIP=x; B=fix/a; }; B=feature/x; [ "$D" ] && f; git push origin "$B"
 allow	feature	f() { git status; }; [ "$D" ] && f() { SKIP=x; B=fix/b; }; B=fix/a; f; git push origin "$B"
+# More words than the rules about hooks judge one by one.
+deny	feature	rm -f {a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b} .git/hooks/pre-commit
+deny	feature	a() { git status; git log; git diff; }; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; f() { git commit -m x; }; HUSKY=0 f
