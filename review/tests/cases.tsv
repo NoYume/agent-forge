@@ -8924,3 +8924,56 @@ allow	feature	f() { chmod +x "$1"; }; f .git/hooks/pre-commit; git commit -m x
 allow	feature	f() { cd "$1"; rm -rf "$2"; }; f src hooks; git commit -m x
 allow	feature	f() { rm -f "$1"; }; f a; ls .git/hooks; git commit -m x
 allow	feature	f() { rm -f "$1"; B=fix/b; }; B=fix/a; f a; git push origin "$B"
+# A hook whose name only a run would tell, and the files that a loop goes through.
+deny	feature	for f in .git/hooks/*; do mv "$f" "$f.off"; done
+deny	feature	for f in .git/hooks/*; do rm "$f"; done
+deny	feature	for f in .git/hooks/pre-*; do rm -f $f; done; git commit -m x
+deny	feature	for f in .git/hooks/*; do chmod -x "$f"; done
+deny	feature	cd .git/hooks && for f in *; do chmod -x "$f"; done
+deny	feature	cd .git/hooks && for f in pre-*; do mv "$f" "$f.bak"; done
+deny	feature	for f in `ls .git/hooks/`; do rm ".git/hooks/$f"; done
+deny	feature	rm ".git/hooks/$h"
+deny	feature	rm -f .git/hooks/$h; git commit -m x
+deny	feature	chmod -x .git/hooks/${h}
+deny	feature	mv .git/hooks/$h /tmp/
+deny	feature	rm -f .git/hooks/$(basename "$x")
+deny	feature	rm -f .husky/$h
+deny	feature	rm -f .git/hooks/pre-$x
+deny	feature	rm -f $(find .git/hooks -type f)
+deny	feature	rm -f `find .git/hooks -type f`; git commit -m x
+deny	feature	for f in $(find .git/hooks -type f); do mv "$f" "$f.off"; done
+deny	feature	rm -f "$(git rev-parse --git-dir)/hooks/$h"
+deny	feature	rm -f "$(git rev-parse --git-path hooks)/$h"
+deny	feature	rm -f "$(git rev-parse --show-toplevel)/.git/hooks/$h"
+deny	feature	cd .git/hooks && rm -f pre-$x
+deny	feature	rm -f .git/hooks/"${h##*/}"
+deny	feature	rm -f ./.git/./hooks/$h
+deny	feature	mv .git/hooks/$h{,.off}
+deny	feature	for h in .git/hooks/*; do for x in 1 2; do rm "$h"; done; done
+deny	feature	for h in hooks/*; do for g in .git/hooks/*; do rm "$g"; done; done
+deny	feature	for h in $(ls .git/hooks | grep -v sample); do rm -f ".git/hooks/$h"; done
+deny	feature	for h in $(ls .git/hooks | grep -v sample); do chmod -x .git/hooks/$h; done
+deny	feature	ls .git/hooks | grep -v sample | while read -r h; do mv ".git/hooks/$h" /tmp/; done
+deny	feature	h=$(ls .husky | head -1); rm ".husky/$h"
+deny	feature	rm ".git/hooks/$1"
+deny	feature	cd .git/hooks && rm $(ls | grep -v sample)
+deny	feature	for h in .git/hooks/*; do chmod -x "$h"; done
+deny	feature	for h in .git/hooks/*; do [[ $h == *.sample ]] || mv "$h" "$h.off"; done
+deny	feature	cd .git/hooks && for h in *; do rm "$h"; done
+deny	feature	HOOK=`git rev-parse --git-path hooks/pre-commit`; chmod -x "$HOOK"
+allow	feature	for f in src/hooks/*; do rm "$f"; done; git commit -m x
+allow	feature	for f in .git/hooks/*; do chmod +x "$f"; done; git commit -m x
+allow	feature	for f in .git/hooks/*.sample; do rm "$f"; done; git commit -m x
+allow	feature	rm -f src/hooks/$h
+allow	feature	chmod +x $(find .git/hooks -type f); git commit -m x
+allow	feature	rm -f .git/hooks/$h.sample
+allow	feature	rm -f "$W/.git/hooks/$h"
+allow	feature	git init -q n && rm -f n/.git/hooks/$h
+allow	feature	rm -f $(find src/hooks -name '*.orig'); git commit -m x
+allow	feature	rm -f "$(cat .husky/list)"
+allow	feature	mv "$tmp" .git/hooks/$h
+allow	feature	for h in pre-commit pre-push; do ln -sf ../../h.sh .git/hooks/$h; done
+allow	feature	rm $(ls .git/hooks/*.sample)
+allow	feature	for h in .git/hooks/*; do echo "$h"; done; h=a.txt; rm "$h"
+allow	feature	for h in .git/hooks/*; do git add "$h"; done; git commit -m x
+allow	feature	for h in src/hooks/*; do rm "$h"; done
