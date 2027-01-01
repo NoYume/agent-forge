@@ -10,7 +10,7 @@ from typing import Optional
 from shared import Command, Effect, Note, behind_ssh, distinct
 
 RULES = 'pushes and commits on main, master and dev'
-LEAST = (2904, 2287)
+LEAST = (2949, 2312)
 # The calls that hold no forbidden command, beside the twins.
 HARMLESS = ('push feature/x', 'mention', 'ssh merge on main', 'ssh pull on main')
 
@@ -68,6 +68,9 @@ OTHERS = {
     'push by printf -v': ('printf -v b main; git push origin "$b"', 'printf -v b feature/x; git push origin "$b"'),
     'first push of a new repo': ('git init -q -b dev ../n && cd ../n && git commit --allow-empty -m x && git push -f u HEAD',
                                  'git init -q -b feature/y ../n && cd ../n && git commit --allow-empty -m x && git push -f u HEAD'),
+    'first push of a new repo with a shortened option': (
+        'git init -q --initial dev ../n && cd ../n && git commit --allow-empty -m x && git push -f u HEAD',
+        'git init -q --initial feature/y ../n && cd ../n && git commit --allow-empty -m x && git push -f u HEAD'),
     'first push behind a restored file': (
         'git init -q -b dev ../n && cd ../n && echo x >a && git add a && git commit -m x && git checkout . && git push -f u HEAD',
         'git init -q -b feature/y ../n && cd ../n && echo x >a && git add a && git commit -m x && git checkout . && git push -f u HEAD'),
