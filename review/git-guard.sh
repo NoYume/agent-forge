@@ -2499,7 +2499,7 @@ in_new_clone() {
   (( unsure )) && [[ $1 == /*/.git/* && ${1%%/.git/*} != "$here" ]] && ! is_there "${1%%/.git/*}"
 }
 new_repo() { # new_repo <init|add> <folder> <the words after it>
-  local kind=$1 to=$2 from=$2 path new=0 on=main
+  local kind=$1 to=$2 from=$2 path new=0 on=main named=0
   shift 2
   while (( $# )); do
     case $1 in
@@ -2514,7 +2514,7 @@ new_repo() { # new_repo <init|add> <folder> <the words after it>
       -q*b*) on=${1#*b} ;;
       --t* | --se* | --o* | --r*) [[ $kind != init || "${*:2}" == *[\$\`]* ]] || shift ;;
       -*) ;;
-      *) folder "$to" "$1"; to=$reached; break ;;
+      *) (( named++ )) || { folder "$to" "$1"; to=$reached; } ;;
     esac
     (( $# )) && shift
   done
@@ -2522,7 +2522,7 @@ new_repo() { # new_repo <init|add> <folder> <the words after it>
   # Where a repo is now, neither makes a new one, unless the command removes the old one first.
   [[ -e $to/.git ]] || new=1
   for path in "${removed[@]}"; do [[ $to/ == "$path"/* || $path == "$to/.git" ]] && new=1; done
-  [[ $kind == init && $to != \?* ]] || on=''   # git's hook sees a push from a new worktree, and a `mktemp -d` is for a trial
+  [[ $kind == init && $to != \?* ]] || on=''   # git's hook sees a push from a new worktree in a repo that has a branch of a remote, and a `mktemp -d` is for a trial
   [[ $kind == init ]] || in_trial "$from" || shared+=("$to")
   (( new )) && made+=("$to") made_on+=("$on") looked=$'\001'
 }
@@ -4194,7 +4194,7 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
         [[ ! $place =~ ^($protected)$ || $aim == \?* || -z $tree || -n $on_host ]] ||
           { [[ $tree != clone* ]] && [[ -z $(git -C "$spot" for-each-ref --count=1 refs/remotes/ 2>/dev/null) ]]; } ||
           deny "This makes a branch of yours into $place, which takes in only what it is on GitHub. Give your branch a name of its own: <type>/<description>. For the $place of GitHub: git fetch origin && git switch $place.$dash$cd_note$absent"
-        [[ $last != *[mM]* ]] || [[ ${#given[@]} == 2 && ${given[0]} != "$branch" && ${given[0]} != [\$\`]* ]] || leads_to "$word"
+        [[ $last != *[mM]* ]] || { look "$aim" push; [[ ${#given[@]} == 2 && ${given[0]} != "$branch" && ${given[0]} != [\$\`]* ]]; } || leads_to "$word"
       fi ;;
     init) new_repo init "$aim" "${@:2}" ;;
     clone) clones=1; no_element "$*" '[a-z=-]*(core\.)?hookspath.*'; new_clone "$aim" "${@:2}" ;;

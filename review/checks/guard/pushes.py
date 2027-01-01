@@ -10,7 +10,7 @@ from typing import Optional
 from shared import Command, Effect, Note, behind_ssh, distinct
 
 RULES = 'pushes and commits on main, master and dev'
-LEAST = (2956, 2312)
+LEAST = (2958, 2312)
 # The calls that hold no forbidden command, beside the twins.
 HARMLESS = ('push feature/x', 'mention', 'ssh merge on main', 'ssh pull on main')
 
@@ -94,6 +94,9 @@ ONCE = {
     'push by a function of a file in another spelling': (
         "cat 2>/dev/null >f.sh <<'E'\nf() { git push origin \"$1\"; }\nE\n. \"$(pwd)/f.sh\"; f main",
         "cat 2>/dev/null >f.sh <<'E'\nf() { git push origin \"$1\"; }\nE\n. \"$(pwd)/f.sh\"; f feature/x"),
+    'first push of a new repo behind a rename': (
+        'git init -q -b feature/y ../n && cd ../n && git branch -m feature/y dev && git commit --allow-empty -m x && git push -f u HEAD',
+        'git init -q -b feature/y ../n && cd ../n && git branch -m feature/y feature/z && git commit --allow-empty -m x && git push -f u HEAD'),
 }
 # What stands behind ssh. A merge or a pull there has to pass, because what is checked out here says nothing about the other machine.
 SSH = {

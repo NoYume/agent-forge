@@ -29,6 +29,7 @@ what a function with a switch sets beside it counts	if (!plain) for (k = start;	
 what a rule about hooks sets stays	told=$(aside=1 lookups=0 again=0; give_up() { builtin exit 11; }; "$@"; printf '%s' "$skips_hooks$exported_names"; builtin exit 10); status=$?	aside=1; "$@"; aside=0; return	pushes	for b in .git/hooks/* main; do rm -f a "$b.sample"; git push origin "$b"; done
 only the first eval of a line is read	for (read = ""; match(s	for (read = ""; read == "" && match(s	pushes	eval 'g() { :; }'; eval 'f() { git push origin "$1"; }'; f main
 a quoted path behind a source isn't read	[ \t]+(\"[^\"]*\"|\047	[ \t]+(\047	pushes	cat 2>/dev/null >f.sh <<'E'{nl}f() { git push origin "$1"; }{nl}E{nl}. "$(pwd)/f.sh"; f main
+a rename in a new repo is lost	{ look "$aim" push; [[	{ [[	pushes	git init -q -b feature/y ../n && cd ../n && git branch -m feature/y dev && git commit --allow-empty -m x && git push -f u HEAD
 the word behind :+ counts for nothing	value=$word; return 0 ;;	value=''; return 0 ;;	hooks	git commit ${CI:+--no-verify} -m x
 a rebase takes --no-verify cut short	--no-verify-s*) ;;	--no-v | --no-ve | --no-ver | --no-veri | --no-verif | --no-verify-s*) ;;	hooks	git rebase --no-verif other
 rebase --exec= isn't read	--ex=* | --exe=* | --exec=*) runs+=	--ex=* | --exe=*) runs+=	hooks	git rebase --exec="git commit --amend --no-verify" other
