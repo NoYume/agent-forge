@@ -2668,9 +2668,16 @@ judge_checkout() {
   [[ $names$track == 00 && $sub-$flags =~ ^(checkout-([flq]*|[lmq]*)|switch-([fq]*|[mq]*))$ ]] || sure=0   # git may refuse any other
   [[ -n $tree ]] || return
   if [[ $tree == new* ]]; then
-    known_aside "${new:-$name}"
-    [[ -z $filled ]] || { moved_trees+=("$tree") moved_to+=("$filled") moved_in+=('') moved_by+=('') moved_dash+=(''); }
-    return
+    if [[ -z $new ]]; then
+      [[ $names == 1 && ( $files == 0 || $name =~ ^($protected)$ ) ]] || return 0   # with an empty list of files git switches
+      by_place "$name"; new=$place
+      if (( track )); then new=${new#refs/} new=${new#remotes/} new=${new#*/}
+      # What is a path there, the guard can't ask git either. So `a.txt` and `.` count for one, and `release/1.2` for a branch.
+      elif [[ $sub == checkout && ! $new =~ ^($protected)$ && ( $new =~ ^(HEAD|@)$|[]:*?[]|/$|[.]([^0-9]|$) || -e $aim/$new ) ]]; then return 0; fi
+    fi
+    known_aside "$new"
+    [[ -z $filled ]] || { moved_trees+=("$tree") moved_to+=("$filled") moved_in+=('') moved_by+=('') moved_dash+=("$dash"); }
+    return 0
   fi
   if [[ -n $new ]]; then
     known "$new"; new=$filled
