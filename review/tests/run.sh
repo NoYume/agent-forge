@@ -598,6 +598,7 @@ quick "a value that an export behind 301 others hides" deny "B=approved; $(times
 quick "a hook behind 3100 files of an rm" deny "rm -f $(times 'a ' 3100) .git/hooks/pre-commit"
 quick "a hook that only a run would name behind 3100 files" deny "rm -f $(times 'a ' 3100) \"\$(git rev-parse --git-path hooks)/pre-commit\""
 quick "a hook behind 5100 files of a chmod" deny "chmod -x $(times 'a ' 5100) .git/hooks/pre-commit"
+quick "a value behind 40 times an rm of 1000 files called hooks/a" deny "P=xpush; $(times "rm -f $(times 'hooks/a ' 1000); " 40) git \${P#x} origin main"
 quick "a hook at the end of a loop over 120 files" deny "for f in $(times 'a ' 120) .git/hooks/pre-commit; do rm -f \"\$f\"; done"
 quick "3100 files of an rm and a folder called hooks" allow "rm -rf $(times 'a ' 3100) src/hooks"
 quick "3100 files of an rm and a message about hooks" allow "rm -f $(times 'a ' 3100); git commit -m 'drop old hooks'"

@@ -3516,7 +3516,8 @@ judge_hooks() {
   done; done
 }
 # judge_unread <words>: what such a program gets behind the limits for the time. There the name of a hook is enough, and where only a
-# run would tell a word, a name anywhere in the text.
+# run would tell a word, a name anywhere in the text. Behind 5,000 words with a folder called `hooks` in them it refuses each such word,
+# because judging 40,000 takes 5 seconds.
 judge_unread() {
   local word filled='' long=0 again=0 lookups=0 words=("$@")
   near_hooks "$here/$*" || [[ $* == *[\$\`]* ]] || return 0
@@ -3526,10 +3527,10 @@ judge_unread() {
     if [[ $word == *[\$\`]* ]]; then
       [[ -n $names_hooks ]] || { names_hooks=0; ! tr "\"'=;&|<>\n\t" '[ *]' <<<"$anywhere" | grep -Eq -- "${hook_file//\$/(/*( |\$))}" || names_hooks=1; }
       (( ! names_hooks )) || deny "$could_not_read"
-    elif near_hooks "$here/$word" && names_hook "$here/${word%/}"; then deny "$could_not_read"; fi
+    elif near_hooks "$here/$word"; then (( ++looked_at <= 5000 )) && ! names_hook "$here/${word%/}" || deny "$could_not_read"; fi
   done
 }
-names_hooks='' filled_in=0
+names_hooks='' filled_in=0 looked_at=0
 # A mode without the right to run for the one who owns the file, and an entry of a Mac that forbids it.
 unrunnable='^=?0*([1-7]?[0246][0-7][0-7]|[0-7][0-7]?)$|^-0*[0-7]?[1357][0-7][0-7]$|[ :]deny[ :].*execute'
 unrunnable+='|(^|,)([go]*[ua][ugoa]*)?([-+=][rwxXstugo]*)*(-[rwXst]*[xX][rwxXst]*([-+=,]|$)|-[ugo]([-+=,]|$)|=[rwst]*(,|$))'
