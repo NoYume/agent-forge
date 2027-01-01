@@ -3377,7 +3377,9 @@ judge_settings() {
 
 # The variables that make a hook manager skip its hooks. skips_hooks is 1 for the command that has one in front of it, and 2 behind
 # an `export`.
-no_hooks='^(HUSKY=0|HUSKY_SKIP_HOOKS=.|LEFTHOOK=(0|false)|LEFTHOOK_EXCLUDE=.|SKIP=.|SKIP_SIMPLE_GIT_HOOKS=1|OVERCOMMIT_DISABLE=.)' skips_hooks=0
+no_hooks='^(HUSKY=0|HUSKY_SKIP_HOOKS=.|LEFTHOOK=(0|false)|LEFTHOOK_EXCLUDE=.|SKIP=.|SKIP_SIMPLE_GIT_HOOKS=1|OVERCOMMIT_DISABLE=.)' skips_hooks=0 exported=0
+# A file that this shell runs itself. Only there an `export` in a text reaches the commands behind it. `git add . && ...` is none.
+sources='(^|[[:space:];&|({\\"'"'"'])(eval[[:space:]][^;&|]*[$`]|(source|\.)[[:space:]]+[^-;&|)>[:space:]])'
 # The file of a hook, and the folder that holds them all.
 hook_file='((^|[/ ])(\.husky|\.?git-?hooks)|(\.git|git-path|-dir\))[/ ]hooks)\)?(/((pre|post|commit|prepare|applypatch|reference)-[a-z*-]+|[a-z_/-]*[{].*|[a-z-]*[*?[][][a-z*?!-]*|_|_/[a-z*-]+))?\)?$'
 # A project has other folders called hooks. In a plain one only the names that git runs count, also in front of a brace, and as the
@@ -4155,7 +4157,9 @@ judge() {
     fi
     if [[ ${words[0]} == text* ]]; then
       each=$on_host; [[ ${words[0]} != text-ssh || -z $far ]] || on_host=1
-      judge_apart "${words[2]:-}" lines; on_host=$each; continue
+      judge_apart "${words[2]:-}" lines; on_host=$each
+      [[ ${words[0]}$exported != text2 || ! $anywhere =~ $sources ]] || skips_hooks=2
+      continue
     fi
     far='' joined=${words[2]} sure=${words[3]} words=("${words[@]:4}")
     [[ $joined$sure == [01][012] ]] || give_up   # bash runs a `$( )` in what it takes for a number, so no text may get there
@@ -4344,7 +4348,7 @@ judge() {
           done
           judge_curl "${given[@]}"; break ;;
         eval) [[ ${words[k+1]:-} == -- ]] && (( k++ )); fill_outer "${words[*]:k+1}"; inside=0 judge_text "$filled" eval; break ;;   # its `cd` stays
-        trap) (( sets )) && { [[ ${words[k+1]:-} == -- ]] && (( k++ )); fill_outer "${words[k+1]:-}"; judge_inside "$filled"; break; } ;;
+        trap) (( sets )) && { [[ ${words[k+1]:-} == -- ]] && (( k++ )); fill_outer "${words[k+1]:-}"; judge_inside "$filled"; skips_hooks=$exported; break; } ;;
         printf)   # with -v it sets a variable
           (( sets )) || continue
           if (( (adds || follows) && sets == 1 )) && [[ ${words[k+1]:-} == -v* ]]; then
@@ -4520,10 +4524,11 @@ judge_text() {
     judge "$line" || [[ $? == 4 ]] || ! names_one "$line" || give_up
   done <<<"$text"
 }
-# For text that a shell of its own runs: a `cd` in it ends with it.
+# For text that a shell of its own runs: a `cd` and an `export` in it end with it. exported is what skips_hooks is at its end.
 judge_inside() {
-  local inside=1 here=$here left=$left pushed=$pushed cd_in=$cd_in cd_from=$cd_from cd_gone=$cd_gone cd_past=$cd_past astray=$astray
+  local inside=1 here=$here left=$left pushed=$pushed cd_in=$cd_in cd_from=$cd_from cd_gone=$cd_gone cd_past=$cd_past astray=$astray skips_hooks=$skips_hooks
   judge_text "$@"
+  exported=$skips_hooks
 }
 # For text that runs elsewhere, or may only be written to a file: a checkout in it moves nothing outside it.
 judge_apart() {
