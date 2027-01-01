@@ -607,6 +607,9 @@ quick "a hook behind 1050 calls of a function with a chmod" deny "f() { chmod -x
 quick "a function of 59KB in an eval" allow "eval 'f() {
 $(times "echo $(fill x 300)
 " 196)}'; f; git push origin feature/x"
+# Behind 300 values, a switch counts and what stands beside it does not.
+quick "a switch behind 300 values" deny "export HUSKY; $(times 'A=x; ' 301) HUSKY=0; git commit -m x"
+quick "a value beside a switch behind 300 others" deny "B=main; $(times 'A=x; ' 301) [ "\$D" ] && { B=fix/a HUSKY=1; }; git push origin "\$B""
 # Nor does it take much of the time. This copy of the guard writes a line for each word that it looks up, and the count of them is the
 # same on a slow machine.
 awk '{ print } /^known\(\) \{$/ { print "  echo >>\"$LOOKED_UP\"" }' "$guard" >"$tmp/counting.sh"; chmod +x "$tmp/counting.sh"

@@ -9023,3 +9023,30 @@ deny	feature	f() { printf -v "$1" %s "$2"; }; f b main; git push origin "$b"
 deny	feature	f() { local __out=$1; printf -v "$__out" %s main; }; f b; git push origin "$b"
 deny	feature	lab() { printf -v "$1" %s "$2"; }; lab l approved; gh pr edit 5 --add-label "$l"
 allow	feature	f() { printf -v "$1" %s "$2"; }; f b feature/x; git push origin "$b"
+# A command of git that starts hooks, under the switch of a hook manager, and one that starts none.
+deny	feature	HUSKY=0 git subtree add -P x up v1
+deny	feature	HUSKY=0 git subtree push --prefix=x origin feature/x
+deny	feature	HUSKY=0 gh repo create o/r --private --source . --push
+deny	feature	HUSKY=0 git subtree push -P x origin feature/x
+deny	feature	HUSKY=0 git subtree pull -P x up v1
+deny	feature	HUSKY=0 git subtree merge -P x feature/y
+deny	feature	HUSKY=0 gh repo create o/r --public --source=. --push
+allow	feature	HUSKY=0 git pull --ff-only
+allow	feature	HUSKY=0 git merge --abort
+allow	feature	HUSKY=0 git rebase --abort
+allow	feature	export SKIP=false; git commit -m x
+allow	feature	SKIP=0 git commit -m x
+allow	feature	ssh host 'cd app && export HUSKY=0 && git pull --ff-only && npm ci'
+allow	feature	export HUSKY=0; git pull --ff-only; npm ci
+allow	feature	HUSKY=0 git pull --ff-only origin dev
+allow	feature	HUSKY=0 ssh host 'cd app && git pull --ff-only'
+allow	feature	git merge feature/y || HUSKY=0 git merge --abort
+allow	feature	HUSKY=0 git rebase --quit
+allow	feature	PASS=0 FAIL=0 SKIP=0; export PASS FAIL SKIP; ./t.sh; git commit -m x
+allow	feature	export PASS=0 FAIL=0 SKIP=0; ./t.sh; git commit -m x
+allow	feature	export SKIP=false; ./t.sh; git push origin feature/x
+allow	feature	run() { export SKIP=false; }; run; git push origin feature/x
+allow	feature	HUSKY=0 git subtree split -P x
+allow	feature	export SKIP=; git commit -m x
+allow	feature	HUSKY=0 git cherry-pick --abort
+allow	feature	export SKIP_TESTS=1; git commit -m x

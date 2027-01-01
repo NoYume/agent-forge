@@ -919,7 +919,7 @@ names_one() {
     { near_hooks "$text" && grep -Eq -- "$takes_hooks" <<<"$text"; } ||
     { grep -Eq -- '(^|[^[:alnum:]_.-])g?env([^[:alnum:]_.-]|$)' <<<"$text" && grep -Eq -- "$option" <<<"$text"; }   # an -S, or a variable that may spell it
 }
-hook_switch='(HUSKY|HUSKY_SKIP_HOOKS|LEFTHOOK|LEFTHOOK_EXCLUDE|SKIP_SIMPLE_GIT_HOOKS|OVERCOMMIT_DISABLED?|SKIP_CHECKS|SKIP_HOOKS)[+]?=|SKIP[+]?=([^$]|[$]([^(]|[(][^(]))'   # not `SKIP=$((SKIP+1))`
+hook_switch='(HUSKY|HUSKY_SKIP_HOOKS|LEFTHOOK|LEFTHOOK_EXCLUDE|SKIP_SIMPLE_GIT_HOOKS|OVERCOMMIT_DISABLED?|SKIP_CHECKS|SKIP_HOOKS)[+]?=|SKIP[+]?=([^$0f[:space:];&|)]|0[^[:space:];&|)]|f([^a]|a([^l]|l([^s]|s([^e]|e[^[:space:];&|)]))))|[$]([^(]|[(][^(]))'   # not `SKIP=$((SKIP+1))`, `SKIP=0` and `SKIP=false`
 # Whether the text $1 may name the folder of the hooks, also in a pattern (`.git/h*`).
 near_hooks() { [[ $1 == *hook* || $1 == *husk* || $1 == *.git/h* ]]; }
 takes_hooks='(^|[^[:alnum:]_.-])(cd|pushd|-C|rm|mv|chmod|unlink|trash|truncate|find)[[:space:]]([^;&|]|[<>]&)*(hooks/*([[:space:];&|)]|$)|hooks?[][*?{},]|\.git/h|husk|git-?hooks|git-path hooks|-dir\)/hooks|hooks\)?/+([^[:space:]/]*[][*?{]|\.|(pre|post|commit|prepare|applypatch|reference)-))'
@@ -1217,12 +1217,12 @@ read_commands() {
     }
     if (!keep && line ~ /[$`]/ && line ~ ("\037" judged_command "(\037|$)")) varies = keep = 1   # `mytool $G push`
     if (sets == 2) line = keep ? line : substr(line, 1, 2000)   # the name of the array is enough
-    if (sets && !keep) { if (length(line) > 2000 || ++setters > (sets == 2 ? 1000 : 300)) sets = 0; else free++ }
+    if (sets && !keep) { if (length(line) > 2000 || ++setters > (sets == 2 ? 1000 : 300)) { late = length(line) <= 2000 && line ~ switched; sets = 0 } else free++ }
     if (keep && (varies || program == "ln" || program ~ takes_command) && ++varied <= 300) free++   # a cheap one: most are no command that is judged here
     later = program in soon && !(place(program) in prints); if (later) { keep = 1; free++ }
     # A line that only the rules about hooks need. It takes nothing from a limit: behind it the others are read as without it. It may
     # name no hook, because a `cd` in front of it or the folder of the session does.
-    aside = !keep && !sets && !all && hooks && (program ~ /^(chmod|unlink|trash|truncate)$/ || line ~ /\037([^\037]*\/)?find\037(.*\037)?(-delete|([^\037]*\/)?(chmod|unlink|trash|truncate))(\037|$)/)
+    aside = late || !keep && !sets && !all && hooks && (program ~ /^(chmod|unlink|trash|truncate)$/ || line ~ /\037([^\037]*\/)?find\037(.*\037)?(-delete|([^\037]*\/)?(chmod|unlink|trash|truncate))(\037|$)/)
     if (aside) { free++; if (count > 5000) line = about_hooks(line) }
     if (!keep && !sets && !all && line ~ /\037(export|declare|typeset|local|set|setopt)\037/ && (bare = exports()) != "") { out[++m] = "exports" bare; for_hooks[m]; free++ }
     if (keep || sets || aside || (all && line)) {
@@ -1258,7 +1258,7 @@ read_commands() {
       say(line)
       if (d) { gsub(/\037\037/, "\037\"\"\037", line); gsub(/\037/, " ", line); said[d] = said[d] "; echo " line }
     }
-    copied = 0; taken = waiting; line = last = last_word = runner = program = swap = ""; keep = has_env = sets = script = count = fresh = says = varies = 0; leads = at = 1
+    copied = 0; taken = waiting; line = last = last_word = runner = program = swap = ""; keep = has_env = sets = script = count = fresh = says = varies = late = 0; leads = at = 1
   }
   function end_loop() {
     if (nested <= nests[d]) return
@@ -3452,12 +3452,13 @@ judge_settings() {
 # The variables that make a hook manager skip its hooks. skips_hooks is 1 for the command that has one in front of it, and 2 behind
 # an `export`. exported_names holds the switches that are in the environment, each between blanks, and a * behind a `set -a`.
 exported_names='' no_hooks='^(HUSKY[+]?=0|LEFTHOOK[+]?=(0|false)|SKIP_SIMPLE_GIT_HOOKS[+]?=1|OVERCOMMIT_DISABLED?[+]?=0*[^0]|(HUSKY_SKIP_HOOKS|LEFTHOOK_EXCLUDE|SKIP(_CHECKS|_HOOKS)?)[+]?=.)' skips_hooks=0 exported=0
+turns_off() { [[ $1 =~ $no_hooks && ! $1 =~ ^SKIP[+]?=(0|false)$ ]]; }   # a script counts what it skipped in a SKIP
 is_exported() { [[ $exported_names == *" $1 "* || $exported_names == *' * '* ]]; }
 export_name() { # export_name <NAME, NAME=value or a *>
   local name=set_$1
   exported_names+=" ${1%%[+=]*} "
   if is_name "$1"; then filled=$1=${!name}; else known_aside "$1"; fi
-  [[ ! $filled =~ $no_hooks ]] || skips_hooks=2
+  ! turns_off "$filled" || skips_hooks=2
 }
 # A file that this shell runs itself. Only there an `export` in a text reaches the commands behind it. `git add . && ...` is none.
 sources='(^|[[:space:];&|({\\"'"'"'])(eval[[:space:]][^;&|]*[$`]|(source|\.)[[:space:]]+[^-;&|)>[:space:]])'
@@ -4009,6 +4010,7 @@ is_other_branch() {
 }
 judge_first_push() { # judge_first_push <words>: the push of a `gh repo create --push`
   [[ " $* " =~ \ (--source|-s)[\ =]?([^\ ]+) ]]; folder "$here" "${BASH_REMATCH[2]:-.}"
+  (( ! skips_hooks )) || deny "$skipped_hooks"
   look "$reached" push; judge_push push origin HEAD
 }
 # The git commands that may run without the variables of the session. They move no branch.
@@ -4131,7 +4133,10 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
     grep) for word in "${@:2}"; do [[ ! $word =~ ^(-[a-zA-Z]*O|--op) ]] || judge_words "$aim" "git grep" "$word"; done ;;
   esac
   case ${1:-} in
-    commit | am | cherry-pick | revert | merge | rebase | pull | push) (( ! skips_hooks )) || deny "$skipped_hooks" ;;
+    commit | am | cherry-pick | revert | merge | rebase | pull | push)
+      # Giving a step up starts no hook, and a pull that only moves the branch makes no commit.
+      if [[ "$1 ${2:-} $#" =~ ^(merge|rebase)\ --(abort|quit)\ 2$ || ( $1 == pull && " $* " == *' --ff-only '* && ! " $* " =~ \ --(no-ff?|ff)\  ) ]]; then :
+      elif (( skips_hooks )); then deny "$skipped_hooks"; fi ;;
   esac
   case ${1:-} in
     commit | am | citool | quiltimport | cherry-pick | revert) look "$aim"; judge_commit "$@"; (( cautious )) || judge_commit "$1" "${whole[@]}" ;;   # zsh cuts no variable
@@ -4146,6 +4151,7 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
       no_flags '-P -b -m --prefix --branch --message --annotate --onto' "${@:2}"
       set -- "${given[@]}"
       while [[ ${1:-} == [\$\`]* ]]; do shift; done
+      [[ $skips_hooks == 0 || ! ${1:-} =~ ^(push|pull|merge|add)$ ]] || deny "$skipped_hooks"
       [[ ${1:-} != push ]] || { look "$aim"; judge_push subtree "${@:2}"; } ;;
     for-each-repo)   # its words are a git command, for repos that only the settings name. This one may be among them.
       [[ $here != '?each' ]] || give_up
@@ -4331,7 +4337,7 @@ judge() {
           if [[ $each == - ]]; then exported_names=${exported_names//' * '/}; else export_name "${each#"$loose"}"; fi
         done
         continue ;;
-      with) for each in "${words[@]:1}"; do known_aside "${each#"$loose"}"; [[ ! $filled =~ $no_hooks ]] || with=1; done; continue ;;
+      with) for each in "${words[@]:1}"; do known_aside "${each#"$loose"}"; ! turns_off "$filled" || with=1; done; continue ;;
       args)   # the words of the function around this call wait in callers, and its switch in switches
         given=()
         for each in "${words[@]:1:${#words[@]}-1}"; do
@@ -4459,7 +4465,9 @@ judge() {
           (( sets == 1 )) && [[ ${words[k]%%=*} =~ ^[A-Za-z0-9_]+[+]?$ ]] && set_variable "${words[k]}"
           if [[ ${words[k]} =~ ^(HUSKY|LEFTHOOK|SKIP|OVERCOMMIT) ]]; then
             known_aside "${words[k]}"
-            [[ ! $filled =~ $no_hooks ]] || skips_hooks=$(( names == 2 || skips_hooks == 2 ? 2 : 1 ))
+            if turns_off "$filled"; then
+              skips_hooks=$(( names == 2 || skips_hooks == 2 ? 2 : 1 ))
+            fi
             # With no command behind it, it sets a variable of the shell, which git gets when its name is exported.
             name=${words[k]%%[+=]*}
             if (( sets == 1 )) && is_exported "$name"; then
