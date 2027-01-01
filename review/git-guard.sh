@@ -922,7 +922,9 @@ names_one() {
 hook_switch='(HUSKY|HUSKY_SKIP_HOOKS|LEFTHOOK|LEFTHOOK_EXCLUDE|SKIP_SIMPLE_GIT_HOOKS|OVERCOMMIT_DISABLED?|SKIP_CHECKS|SKIP_HOOKS)[+]?=|SKIP[+]?=([^$0f[:space:];&|)]|0[^[:space:];&|)]|f([^a]|a([^l]|l([^s]|s([^e]|e[^[:space:];&|)]))))|[$]([^(]|[(][^(]))'   # not `SKIP=$((SKIP+1))`, `SKIP=0` and `SKIP=false`
 # Whether the text $1 may name the folder of the hooks, also in a pattern (`.git/h*`).
 near_hooks() { [[ $1 == *hook* || $1 == *husk* || $1 == *.git/h* ]]; }
-takes_hooks='(^|[^[:alnum:]_.-])(cd|pushd|-C|rm|mv|chmod|unlink|trash|truncate|find)[[:space:]]([^;&|]|[<>]&)*(hooks/*([[:space:];&|)]|$)|hooks?[][*?{},]|\.git/h|husk|git-?hooks|git-path hooks|-dir\)/hooks|hooks\)?/+([^[:space:]/]*[][*?{]|\.|(pre|post|commit|prepare|applypatch|reference)-))'
+takes_hooks='(^|[^[:alnum:]_.-])(cd|pushd|-C|rm|mv|chmod|unlink|trash|truncate|find)[[:space:]]([^;&|]|[<>]&)*(\.git/h|husk|\.git-?hooks|git-path hooks|hooks[Pp]ath\)|-dir\)/hooks|hooks\)?/+(pre|post|commit|prepare|applypatch|reference)-'
+too_long_for="$takes_hooks"')|(^|[^[:alnum:]_.-])(cd|pushd)[[:space:]]+[^[:space:];&|]*\.git/*([[:space:];&|)]|$)'   # behind a limit, where the word hooks alone isn't enough
+takes_hooks+='|hooks/*([[:space:];&|)]|$)|hooks?[][*?{},]|hooks\)?/+([^[:space:]/]*[][*?{]|\.))'
 # The programs that count under another name too, and the git commands that matter behind such a name or a variable.
 stand_in='(git|gh|curl|(ba|z|da|k|fi)?sh)' judged_command='(commit|am|cherry-pick|revert|push|send-pack|rebase|merge|pull)'
 takes_command='^(g?tar|bsdtar|rsync|scp|sftp|entr|script|flock|g?sort|g?split|su|runuser|sg|hyperfine)$'   # in one of their words
@@ -956,7 +958,7 @@ joins() { [[ $1 == *git* && $1 =~ merge|pull|-ref|branch ]] && finds "$1" "$join
 cleans_env() { [[ $1 == *env*git* ]] && finds "$1" "$clean_env" "$2"; }
 runs_behind_path() { [[ $1 == */* && $1 =~ [[:space:]]$judged_command ]] && finds "$1" "$behind_path" "$2"; }
 # For a command with more to judge than the hook's time allows.
-give_up() { ! { may_name "$cmd" || calls_github "$typed"; } || deny "$could_not_read"; exit 0; }
+give_up() { local takes_hooks=$too_long_for; ! { may_name "$cmd" || calls_github "$typed"; } || deny "$could_not_read"; exit 0; }
 choice='\{[^{}]*,'   # so can a variable or {a,b} inside one: pu${X}h, pu{s,}h
 # A shell that gets a text of the command may run words that stand nowhere in it (`echo cHVzaA== | base64 -d | sh`).
 gets_text='(^|[^[:alnum:]_.-])((ba|z|da|k|fi)?sh|source|chmod|parallel|\.)([^[:alnum:]_.-]|$)'

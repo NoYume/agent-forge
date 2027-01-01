@@ -610,6 +610,10 @@ $(times "echo $(fill x 300)
 # Behind 300 values, a switch counts and what stands beside it does not.
 quick "a switch behind 300 values" deny "export HUSKY; $(times 'A=x; ' 301) HUSKY=0; git commit -m x"
 quick "a value beside a switch behind 300 others" deny "B=main; $(times 'A=x; ' 301) [ "\$D" ] && { B=fix/a HUSKY=1; }; git push origin "\$B""
+# A command that is too long and only names a folder called hooks passes, unless it may take a hook away.
+quick "40 commits looked up, and a find in a folder called hooks" allow "$(times 'x=$(git log -1 --format=%h a); ' 40) find src/hooks -type f"
+quick "40 folders with an rm in each, and a cd into one called hooks" allow "$(times '(cd p && rm -rf dist); ' 40) cd src/hooks && ls"
+quick "40 folders with an rm in each, and a hook removed" deny "$(times '(cd p && rm -rf dist); ' 40) rm .git/hooks/pre-commit"
 # Nor does it take much of the time. This copy of the guard writes a line for each word that it looks up, and the count of them is the
 # same on a slow machine.
 awk '{ print } /^known\(\) \{$/ { print "  echo >>\"$LOOKED_UP\"" }' "$guard" >"$tmp/counting.sh"; chmod +x "$tmp/counting.sh"
