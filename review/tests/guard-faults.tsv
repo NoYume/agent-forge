@@ -28,7 +28,9 @@ a rebase takes --no-verify cut short	--no-verify-s*) ;;	--no-v | --no-ve | --no-
 rebase --exec= isn't read	--ex=* | --exe=* | --exec=*) runs+=	--ex=* | --exe=*) runs+=	hooks	git rebase --exec="git commit --amend --no-verify" other
 a hook's file may go	is_made "$reached" || in_new_clone "$reached" || deny	true || deny	hooks	rm -f .git/hooks/pre-commit; git commit -m x
 chmod -x counts for nothing	(^|,)([ugoa]*-[rwst]*x|	(^|,)(	hooks	chmod -x .git/hooks/pre-commit; git commit -m x
-a line behind a cd into the folder of the hooks isn't kept	[[ $anywhere$here != *hook* && $anywhere$here != *husky* ]] || hooks=1	true	hooks	(cd .git/hooks && chmod -x *); git commit -m x
+a line behind a cd into the folder of the hooks isn't kept	! near_hooks "$anywhere$here" || hooks=1	true	hooks	(cd .git/hooks && chmod -x *); git commit -m x
+braces in the name of a hook aren't worked out	cut_word "$loose$filled"; else given+=("$filled"); fi	given+=("$filled"); else given+=("$filled"); fi	hooks	mv .git/hooks{,.bak}; git commit -m x
+a pattern stands for no folder of the hooks	( $each == .* && $part != .* ) ]] || part=$each	( $each == .* && $part != .* ) ]] || true	hooks	rm -rf .git/hook*; git commit -m x
 a hook manager's switch isn't known	[[ ! $filled =~ $no_hooks ]] || skips_hooks=	true || skips_hooks=	hooks	HUSKY=0 git commit -m x
 an exported switch isn't kept	[[ $out == 0 || ! $each =~ $no_hooks ]] || skips_hooks=2	true	hooks	export HUSKY=0; git push origin feature/x
 a hook's file counts as a part of any clone	in_new_clone "$reached" ||	in_a_clone "$reached" ||	hooks	git clone -q . ../c; rm -f .git/hooks/pre-commit; git commit -m x
