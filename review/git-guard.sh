@@ -1167,10 +1167,10 @@ read_commands() {
   }
   # Whether the command that ends here sets a variable of the hook in another way than with a word that judge reads.
   function unhooks(   name) {
-    name = "GIT_(CONFIG|EXEC_PATH)[A-Z0-9_]*"
-    return line ~ ("[$][{]" name "::=|^\037" name "\\[[^\037]*=|^(\037(do|then|else|elif|if|while|until|time|!|[{]))*\037(for|select)\037" name) ||
+    name = "GIT_(CONFIG_(COUNT|KEY|VALUE|PARAMETERS)[A-Z0-9_]*|EXEC_PATH)"
+    return line ~ ("[$][{]" name "::=|\037" name "\\[[^\037]*=|^(\037(do|then|else|elif|if|while|until|time|!|[{]))*\037(for|select)\037" name) ||
       (program == "printf" && line ~ ("\037-v\037?" name)) || (program ~ /^(mapfile|readarray|getopts|vared|integer|float)$/ && line ~ ("\037" name)) ||
-      ((program == "let" || (kinds[d] == "(" && tests[d] == 1)) && line ~ ("([+][+]|--)[ \t\037]*" name "|" name "[ \t\037]*([+][+]|--|([-+*/%^&|]|<<|>>)?=([^=]|$))"))   # in a sum
+      ((program == "let" || (kinds[d] == "(" && tests[d] == 1)) && line ~ ("([+][+]|--)[ \t\037]*" name "|(^|[^$A-Za-z0-9_])" name "[ \t\037]*([+][+]|--|([-+*/%^&|]|<<|>>)?=([^=]|$))"))   # in a sum
   }
   # The first and the last words of a long line, and the ones that may name a hook.
   function about_hooks(line,   n, k, word, few) {
