@@ -8862,3 +8862,32 @@ allow	feature	echo export HUSKY; HUSKY=0; git commit -m x
 allow	feature	export SKIP_BUILD; SKIP_BUILD=1; git commit -m x
 allow	feature	bash -c 'export HUSKY; HUSKY=0; npm ci'; git commit -m x
 allow	feature	set -a; declare HUSKY=1; git commit -m x
+# What a function exports counts where the function is called.
+deny	feature	f() { export HUSKY=$1; }; f 0; git commit -m x
+deny	feature	f() { export "HUSKY=$1"; npm ci; }; f 0 && git commit -m x
+deny	feature	g() { export HUSKY=$1; }; f() { g 0; }; f; git commit -m x
+deny	feature	f() { g 0; }; g() { export HUSKY=$1; }; f; git commit -m x
+allow	feature	ci() { export HUSKY=0; npm ci; }; git commit -m x
+allow	feature	ci() { export HUSKY=0; npm ci; }; git commit -m x; ci
+allow	feature	function ci { export HUSKY=0; npm ci; }; git commit -m x
+allow	feature	ci() { export HUSKY; }; HUSKY=0; git commit -m x
+allow	feature	on() { export HUSKY=1; }; off() { export HUSKY=0; }; on; git commit -m x
+allow	feature	ci() { export HUSKY=0; npm ci; }{nl}git commit -m x
+allow	feature	off() { export HUSKY=0; }; git commit -m x
+allow	feature	i() { export HUSKY=0; }; git commit -m x
+allow	feature	f() { export HUSKY=0; npm ci; }; (f); git commit -m x
+allow	feature	off() { export HUSKY=0; }; (off; npm ci); git commit -m x
+allow	feature	ci() ( export HUSKY=0; npm ci ); ci; git commit -m x
+allow	feature	(ci() { export HUSKY=0; }; ci); git commit -m x
+allow	feature	f() { export HUSKY=$1; }; f 1; git commit -m x
+# What such a function sets beside the switch reaches no command behind the call.
+deny	feature	f() { SKIP=x; B=fix/a; }; B=main; [ "$D" ] && f; git push origin "$B"
+deny	feature	f() { SKIP=x B=fix/a; }; B=main; [ "$D" ] && f; git push origin "$B"
+deny	feature	f() { export HUSKY; B=fix/a; }; B=main; [ "$D" ] && f; git push origin "$B"
+deny	feature	f() { set -a; . ./.env; set +a; B=fix/a; }; B=main; [ "$D" ] && f; git push origin "$B"
+deny	feature	f() { export HUSKY=1; B=bug; }; B=approved; [ "$D" ] && f; gh pr edit 5 --add-label "$B"
+deny	feature	f() { LEFTHOOK=1; cd .; B=.; }; B=../main; [ "$D" ] && f; git -C "$B" commit -m x
+deny	feature	f() { git status; }; [ "$D" ] && f() { set -a; B=fix/a; }; B=main; f; git push origin "$B"
+deny	main	f() { SKIP=x; cd ../feature; }; [ "$D" ] && f; git commit -m x
+allow	feature	f() { SKIP=x; B=fix/a; }; B=feature/x; [ "$D" ] && f; git push origin "$B"
+allow	feature	f() { git status; }; [ "$D" ] && f() { SKIP=x; B=fix/b; }; B=fix/a; f; git push origin "$B"

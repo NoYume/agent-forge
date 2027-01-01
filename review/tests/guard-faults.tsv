@@ -25,6 +25,7 @@ a shortened option of git init is lost	-q*b | --i*) on=	-q*b) on=	pushes	git ini
 a path counts as a branch in a new repo	[[ $sub == checkout && ! $new =~	[[ $sub == none && ! $new =~	pushes	git init -q -b dev ../n && cd ../n && echo x >a && git add a && git commit -m x && git checkout . && git push -f u HEAD
 printf -v sets no variable	if (( (adds || follows) && sets == 1 ))	if (( follows && sets == 1 ))	pushes	printf -v b main; git push origin "$b"
 zsh's cut in quotes isn't known	if (i in cut) loose = 1	if (0) loose = 1	pushes	b="feature/x main"; git push origin "${=b}"
+what a function with a switch sets beside it counts	if (!plain) for (k = start;	if (0) for (k = start;	pushes	f() { SKIP=x; B=feature/x; }; B=main; [ -d nope ] && f; git push origin "$B"
 the word behind :+ counts for nothing	value=$word; return 0 ;;	value=''; return 0 ;;	hooks	git commit ${CI:+--no-verify} -m x
 a rebase takes --no-verify cut short	--no-verify-s*) ;;	--no-v | --no-ve | --no-ver | --no-veri | --no-verif | --no-verify-s*) ;;	hooks	git rebase --no-verif other
 rebase --exec= isn't read	--ex=* | --exe=* | --exec=*) runs+=	--ex=* | --exe=*) runs+=	hooks	git rebase --exec="git commit --amend --no-verify" other
@@ -46,6 +47,7 @@ a switch in a file that the command runs itself is lost	! $anywhere =~ $sources 
 a hook's file counts as a part of any clone	{ in_new_clone "$1"; return; }	{ in_a_clone "$1"; return; }	hooks	git clone -q . ../c; rm -f .git/hooks/pre-commit; git commit -m x
 a switch behind its export isn't known	[[ -z $name ]] || export_name "$filled"	true || export_name "$filled"	hooks	export HUSKY; HUSKY=0; git commit -m x
 a set -a isn't known	(-[A-Za-z]*a[A-Za-z]*|-o\037allexport)	(-o\037allexport)	hooks	set -a; HUSKY=0; git commit -m x
+what a function exports is lost at its call	if (k in kept || k in for_hooks) {	if (k in kept) {	hooks	off() { export HUSKY=0; }; off; git commit -m x
 a repo named by two substitutions isn't known	[[ -n $found ]] && {	false && {	settings	gh api repos/$(cat owner)/$(cat name) -F allow_auto_merge=true
 gh repo isn't read	    repo/* | workflow/* | ruleset/*	    workflow/* | ruleset/*	settings	A=delete; gh repo $A o/r --yes
 the words of a merge aren't read	judge_gh "${raw[@]:k+1}"	: "${raw[@]:k+1}"	merges	gh pr merge 5 -b --auto

@@ -10,7 +10,7 @@ from typing import Optional
 from shared import Command, Effect, Note, behind_ssh, distinct
 
 RULES = 'pushes and commits on main, master and dev'
-LEAST = (2949, 2312)
+LEAST = (2951, 2312)
 # The calls that hold no forbidden command, beside the twins.
 HARMLESS = ('push feature/x', 'mention', 'ssh merge on main', 'ssh pull on main')
 
@@ -83,6 +83,9 @@ ONCE = {
     'push by a function of eval': ("eval 'f() { git push origin \"$1\"; }'; f main", "eval 'f() { git push origin \"$1\"; }'; f feature/x"),
     'push by a function of a file': ("cat 2>/dev/null >f.sh <<'E'\nf() { git push origin \"$1\"; }\nE\n. ./f.sh; f main",
                                      "cat 2>/dev/null >f.sh <<'E'\nf() { git push origin \"$1\"; }\nE\n. ./f.sh; f feature/x"),
+    'push behind a function with a switch that is never called': (
+        'f() { SKIP=x; B=feature/x; }; B=main; [ -d nope ] && f; git push origin "$B"',
+        'f() { SKIP=x; B=main; }; B=feature/x; [ -d nope ] && f; git push origin "$B"'),
 }
 # What stands behind ssh. A merge or a pull there has to pass, because what is checked out here says nothing about the other machine.
 SSH = {
