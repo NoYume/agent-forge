@@ -9108,3 +9108,11 @@ allow	feature	mapfile -t GIT_CONFIG_FILES < list; git add -A; git commit -m x
 allow	feature	for GIT_CONFIG_GLOBAL in /dev/null; do git config --list; done
 allow	feature	(( GIT_CONFIG_COUNT != 0 )) && git commit -m x
 allow	feature	for ((i=0; i<GIT_CONFIG_COUNT; ++i)); do k=GIT_CONFIG_KEY_$i; echo "${!k}"; done; git status
+# The `uninstall` of a hook manager with a version or a folder in front of it.
+deny	feature	overcommit . --uninstall
+deny	feature	pipx run pre-commit==3.7.1 uninstall
+deny	feature	overcommit ../app -u
+allow	feature	overcommit --sign pre-commit
+allow	feature	overcommit --run
+allow	feature	git commit -m "chore: run overcommit in ci"; git push -u origin feature/x
+allow	feature	pip uninstall -y pre-commit && git commit -m x

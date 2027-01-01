@@ -893,7 +893,7 @@ session_hooks="The git hooks of this session come with its environment. Leave gi
 stays_hooked() { [[ -n $on_host ]] || deny "$session_hooks"; }   # another machine has no hook of this session
 hook_names='GIT_(CONFIG_(COUNT|KEY|VALUE|PARAMETERS|[]*?@[{}$])|CONFIG[]*?@[{}$]|EXEC_PATH|[]*?@[{}$ ])|--local-env-vars'
 # The command of a hook manager that takes its hooks out of the repo.
-! has "${w}(pre[-_]commit|lefthook|husky|overcommit)(@[^[:space:]]*)?([[:space:]]+-[^[:space:]]*([[:space:]]+(auto|on|off))?)*[[:space:]]+(--)?uninstall([^[:alnum:]_-]|$)|${w}overcommit([[:space:]]+-[^[:space:]]*)*[[:space:]]+(-[a-z]*u|--un[a-z]*)([^[:alnum:]_-]|$)" ||
+! has "${w}(pre[-_]commit|lefthook|husky|overcommit)((@|==)[^[:space:]]*)?([[:space:]]+-[^[:space:]]*([[:space:]]+(auto|on|off))?)*[[:space:]]+(--)?uninstall([^[:alnum:]_-]|$)|${w}overcommit([[:space:]]+[^-;&|[:space:]][^;&|[:space:]]*)?([[:space:]]+-[^[:space:]]*)*[[:space:]]+(-[a-z]*u|--un[a-z]*)([^[:alnum:]_-]|$)" ||
   deny "$skipped_hooks When the command only mentions this, put the text in a file with the Write tool."
 
 # --- Commits, pushes, and calls that change settings, reactions or runs ---------------
