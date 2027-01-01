@@ -16,9 +16,9 @@
 #     make a repo with `git init` or `git clone`.
 #   - A hook is skipped too by a variable of a hook manager (husky, lefthook, pre-commit, overcommit or simple-git-hooks) for a
 #     commit, a push or another command that starts hooks (`git merge`, `git rebase`, `git cherry-pick`), by the manager's
-#     `uninstall`, and by an `rm`, an `mv`, a `chmod`, a `git rm` or a `find -delete` that takes the hook's file away or lets nobody
-#     run it. This holds in a repo that the command itself doesn't make, and for a path whose start stands in the command:
-#     `rm "$W/.git/hooks/pre-commit"` passes when nothing in the command sets W.
+#     `uninstall`, and by an `rm`, an `mv`, a `chmod`, a `git rm` or a `find` with `-delete` or with one of these behind `-exec` that
+#     takes the hook's file away or lets nobody run it. This holds in a repo that the command itself doesn't make, and for a path
+#     whose start stands in the command: `rm "$W/.git/hooks/pre-commit"` passes when nothing in the command sets W.
 #   - Reactions on GitHub are the user's marks: Claude reads them, and never adds or removes one.
 #   - Claude never deletes a workflow run, its logs or an artifact: they show what a check did, also one that was stopped.
 #   - `agent-automerge resume` and changes to the gate's and the review's variables
@@ -1204,7 +1204,7 @@ read_commands() {
     later = program in soon && !(place(program) in prints); if (later) { keep = 1; free++ }
     # A line that only the rules about hooks need. It takes nothing from a limit: behind it the others are read as without it. It may
     # name no hook, because a `cd` in front of it or the folder of the session does.
-    aside = !keep && !sets && !all && count <= 5000 && ((hooks && (program ~ /^(chmod|unlink|trash|truncate)$/ || (program == "find" && line ~ /\037-delete(\037|$)/))) ||
+    aside = !keep && !sets && !all && count <= 5000 && ((hooks && (program ~ /^(chmod|unlink|trash|truncate)$/ || line ~ /\037([^\037]*\/)?find\037(.*\037)?(-delete|([^\037]*\/)?(chmod|unlink|trash|truncate))(\037|$)/)) ||
       line ~ /\037export\037(.*\037)?(HUSKY|LEFTHOOK|SKIP|OVERCOMMIT)[A-Z_]*(\037|$)/)
     if (aside) free++
     if (keep || sets || aside || (all && line)) {
@@ -3410,11 +3410,9 @@ judge_hooks() {
   local kind=$1 word to_last=0 wanted=() given=()
   if (( ! aside )); then ! near_hooks "$anywhere$here" || (( (aside_words += $#) > 3000 )) || only_refuses judge_hooks "$@"; return; fi
   shift
-  [[ $kind != find || ${1:-} == [!-]* ]] || set -- . "$@"   # without a folder it takes this one
-  [[ $kind != find || ( " $* " == *' -delete '* && ! "${*:2}" =~ ^(-type f )?-name\ \*\.sample\ -delete$ ) ]] || return 0
   wanted=("$@"); set --   # bash copies these words at each call of a function
   for word in "${wanted[@]}"; do filled=$word; [[ $word != *[\$\`]* ]] || known "$word"; given+=("$filled"); done
-  takes_away "$kind" "${given[@]}" || return 0
+  if [[ $kind == find ]]; then finds_away "${given[@]}"; else takes_away "$kind" "${given[@]}"; fi || return 0
   wanted=("${given[@]}") given=()
   for word in "${wanted[@]}"; do
     if [[ $word == *\{*,*\}* ]]; then [[ $word != *[\$\`]* ]] || given+=("$word"); cut_word "$loose$word"; else given+=("$word"); fi
@@ -3459,6 +3457,63 @@ takes_away() {
     given+=("$word")
   done
   (( off ))
+}
+# What git runs, and the folders around it. When the name that a find looks for fits none of these, it leaves the hooks alone.
+git_runs=({applypatch,commit,prepare-commit}-msg {pre,post}-{applypatch,commit,merge-commit,merge,push,rebase,checkout,rewrite,receive,update,auto-gc,index-change}
+  update proc-receive push-to-checkout reference-transaction sendemail-validate fsmonitor-watchman .git hooks .husky _ {.,}git{,-}hooks)
+# finds_away <words>: the same for a find that deletes what it finds or hands it to such a program. What it finds is where it looks and
+# the name or the path that it looks for.
+finds_away() {
+  local all=("$@") found=() below=() own=() run=() k j word value not pruned root='' holds=0 out=0 wide=0 narrow=0 acts=0 negates='^(!|-not)$'
+  [[ ${1:-} == [!-]* && $1 != [\!\(] ]] || all=(. "$@")   # without a folder it takes this one
+  # Behind an `-o` and in parentheses, a test doesn't hold for all that is found.
+  for (( k = 1; k < ${#all[@]}; k++ )); do [[ ! ${all[k]} =~ ^(-or?|,|\()$ || ${all[k-1]} == -prune ]] || wide=1; done
+  for (( k = 0; k < ${#all[@]}; k++ )); do
+    word=${all[k]} value=${all[k+1]:-}
+    case $word in
+      -newer* | -[acmB]newer | -D) (( k++ )) ;;
+      -o | -or) narrow=0 ;;
+      -delete) (( narrow )) || acts=1 ;;
+      -exec | -execdir | -ok | -okdir)
+        run=()
+        for (( k++; k < ${#all[@]}; k++ )); do
+          [[ ${all[k]} != ';' && "${all[k-1]} ${all[k]}" != '{} +' ]] || break
+          run+=("${all[k]}")
+        done
+        for (( j = 0; j < ${#run[@]}; j++ )); do [[ ${run[j]} =~ ^([^=]*/)?(command|g?env|sudo|doas|nice|nohup|time|g?timeout)$|^-|^[0-9]|^[A-Za-z_]+= ]] || break; done
+        word=${run[j]:-} word=${word##*/}
+        [[ $word != git ]] || word="git ${run[++j]:-}"
+        [[ $word =~ ^((git )?(rm|mv)|chmod|unlink|trash|truncate)$ ]] && takes_away "$word" "${run[@]:j+1}" || continue
+        (( ! to_last || ! ${#given[@]} )) || [[ ${given[${#given[@]}-1]} == *,* ]] || unset "given[${#given[@]}-1]"
+        for word in "${given[@]}"; do if [[ $word != *'{}'* ]]; then own+=("$word"); elif (( ! narrow )); then acts=1; fi; done ;;
+      -name | -iname | -path | -ipath | -wholename | -iwholename | -regex | -iregex)
+        not=0 pruned=0
+        [[ ! ${all[k ? k-1 : 0]} =~ $negates || ( $k -gt 1 && ${all[k-2]} =~ $negates ) ]] || not=1
+        [[ ! "${all[k+2]:-} ${all[k+3]:-}" =~ ^-prune\ -or?$ ]] || pruned=1
+        (( k++ ))
+        # `-not -path <path>`, or `-path <path> -prune -o`: this stays.
+        (( wide || not == pruned )) || { [[ ! $value =~ (^|/)\.git(/\*?)?$ ]] || out=1; continue; }
+        if [[ $word == -*regex ]]; then value=${value//\\./.} value=${value//.\*/*}; fi
+        found+=("$value"); [[ $value != \**h* ]] || found+=(".$value" "${value#?}")   # its `*` matches nothing too, and a dot
+        if [[ $word == -name || $word == -iname ]]; then
+          [[ -z $root ]] || below+=("$root/$value")
+          if [[ $wide == 0 && $value != *[\$\`]* && ( $word == -name || $value != *[A-Z]* ) ]]; then
+            not=1; for word in "${git_runs[@]}"; do [[ $word != $value ]] || not=0; done
+            (( ! not )) || narrow=1
+          fi
+        elif [[ -n $root && $value == \** ]]; then below+=("$root${value#?}"); fi ;;
+      \()   # a group that is left out
+        for (( j = k + 1; j < ${#all[@]}; j++ )); do [[ ! ${all[j]} =~ ^([\(\)!]|-not)$ ]] || break; done
+        [[ ! "${all[j]:-} ${all[j+1]:-} ${all[j+2]:-}" =~ ^\)\ -prune\ -or?$ || ${all[k ? k-1 : 0]} =~ $negates ]] || { [[ "${all[*]:k:j-k} " != *.git[\ /]* ]] || out=1; k=$j; } ;;
+      -*) ;;
+      *) found+=("$word"); [[ ! ${word%/} =~ (^|/)\.git$|-dir\)$ ]] || root=${word%/}
+        [[ ! -d $here/$word/.git && ( $word != /* || ! -d $word/.git ) ]] || root=${word%/}/.git holds=1 ;;   # the folder of a repo holds its hooks too
+    esac
+  done
+  given=("${own[@]}") to_last=0
+  (( ! acts )) || given+=("${found[@]}")
+  (( ! acts || ( holds && out ) )) || given+=("${below[@]}")
+  (( ${#given[@]} ))
 }
 # Whether the path $1 is such a file or folder, also with a `.`, a `..` or a second `/` in it, or when a pattern in it can stand for one.
 names_hook() {
