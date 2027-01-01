@@ -8569,3 +8569,37 @@ allow	feature	git mv -nv .husky/pre-commit a
 allow	feature	git mv -kn .husky/pre-commit a
 allow	feature	F=--cached; git rm $F .husky/pre-commit
 allow	feature	git rm -r --cached .husky/_
+# Every mode that takes from the owner the right to run a hook. The value of an option is no target.
+deny	feature	chmod u+r-x .git/hooks/pre-commit
+deny	feature	chmod +w-x .git/hooks/pre-commit
+deny	feature	chmod u=rwx-x .git/hooks/pre-commit
+deny	feature	chmod u-X .git/hooks/pre-commit
+deny	feature	chmod -X .git/hooks/pre-commit
+deny	feature	chmod a-rX .git/hooks/pre-commit
+deny	feature	chmod =644 .git/hooks/pre-commit
+deny	feature	chmod -111 .git/hooks/pre-commit
+deny	feature	chmod -755 .git/hooks/pre-commit
+deny	feature	chmod -0111 .git/hooks/pre-commit
+deny	feature	chmod a=u-x .git/hooks/pre-commit
+deny	feature	chmod u=g-x .git/hooks/pre-commit
+deny	feature	chmod u-u .git/hooks/pre-commit
+deny	feature	chmod a-u .git/hooks/pre-commit
+deny	feature	chmod --reference=README .git/hooks/pre-commit
+deny	feature	chmod --reference README .git/hooks/pre-commit
+deny	feature	chmod --ref=README .git/hooks/pre-commit
+deny	feature	chmod -R --reference=README .git/hooks
+deny	feature	chmod +a "everyone deny execute" .git/hooks/pre-commit
+deny	feature	chmod =a "everyone deny read,execute" .git/hooks/pre-commit
+deny	feature	M=-x; chmod $M .git/hooks/pre-commit
+deny	feature	M=644; chmod "$M" .git/hooks/pre-commit
+deny	feature	chmod 644 .git/hooks/pre-commit
+deny	feature	chmod -- -x .git/hooks/pre-commit
+deny	feature	truncate -r a.txt .git/hooks/pre-commit
+allow	feature	truncate -r .git/hooks/pre-commit a.txt
+allow	feature	truncate --reference=.git/hooks/pre-commit a.txt
+allow	feature	truncate --reference .git/hooks/pre-commit a.txt
+allow	feature	chmod go-x .git/hooks/pre-commit
+allow	feature	chmod u+x,go-w .git/hooks/pre-commit
+allow	feature	chmod =755 .git/hooks/pre-commit
+allow	feature	chmod -022 .git/hooks/pre-commit
+allow	feature	chmod --reference=.git/hooks/pre-commit a.txt
