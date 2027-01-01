@@ -8238,6 +8238,45 @@ deny	feature	mk() { git clone -q . "$1"; }; mk c; cd nope; rm -rf .git/hooks
 allow	feature	find .git/hooks -name '*.sample' -delete
 deny	feature	find .git/hooks ! -name '*.sample' -delete
 deny	feature	find .git/hooks -name '*.sample' -o -name 'pre-*' -delete
+# Behind a `cd` into the folder of the hooks, and in a session whose folder it is, a command names no hook itself.
+deny	feature	cd .git/hooks && chmod -x *
+deny	feature	cd .husky && chmod -x *
+deny	feature	cd .husky && find . -type f -delete
+deny	feature	cd .husky && find -type f -delete
+deny	feature	cd .git/hooks && find . -name 'pre-*' -delete
+deny	feature	pushd .git/hooks && chmod a-x ./*
+deny	feature	(cd .husky && truncate -s 0 *)
+deny	feature	cd .husky/_ && trash *
+deny	feature	cd .git && cd hooks && chmod -x *
+deny	feature	cd .git/hooks && for f in pre-commit pre-push; do unlink "$f"; done
+deny	feature	cd .git/hooks && rm -rf ../hooks
+deny	feature	cd .husky && git rm -r .
+deny	feature	git -C .husky rm -r .
+deny	feature	rm .git//hooks/./pre-commit
+deny	feature	cd hooks && rm pre-commit
+deny	feature	cd hooks && chmod -x pre-push
+deny	feature	d=.git/hooks; chmod -x $d/pre-commit
+deny	feature	cd "$(git rev-parse --git-path hooks)" && chmod -x *
+deny	feature	bash -c 'cd .git/hooks && chmod -x *'
+deny	feature/.git/hooks	chmod -x *
+deny	feature/.git/hooks	rm *
+deny	feature/.git/hooks	find . -type f -delete
+allow	feature/.git/hooks	ls -l
+allow	feature/.git/hooks	cd ../.. && chmod -x a.sh
+allow	feature	cd src/hooks && chmod -x *
+allow	feature	cd src/hooks && find . -name '*.test.ts' -delete
+allow	feature	cd hooks && rm old.ts
+allow	feature	cd hooks && find . -name '*.tmp' -delete
+allow	feature	cd .git/hooks && chmod +x *
+allow	feature	cd .husky && chmod 755 *
+allow	feature	cd .husky && find . -name '*.sample' -delete
+allow	feature	cd .husky && cd .. && find . -name '*.tmp' -delete
+allow	feature	pushd .husky; popd; find build -type f -delete
+allow	feature	cd packages/a && chmod -x run.sh && git commit -m "fix hooks"
+allow	feature	git init -q n && cd n/.git/hooks && chmod -x *
+allow	feature	git init -q n && cd n/.git/hooks && rm *
+allow	feature	git clone -q u/r c && cd c/.git/hooks && chmod -x *
+allow	feature	git -C src/hooks rm old.ts
 deny	feature	HUSKY=0 git rebase origin/dev
 # A function out of a text that the command writes and then runs in its own shell.
 deny	feature	cat > lib.sh <<'EOF'{nl}p() { git push origin "$1"; }{nl}EOF{nl}source lib.sh; p main
