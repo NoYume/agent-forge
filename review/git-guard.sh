@@ -1208,7 +1208,7 @@ read_commands() {
     else if (line ~ /^\037[^\037=]*\/[^\037]*\037/ && line ~ ("\037" judged_command "(\037|$)")) keep = 1
     pass_on(after)
     if (line ~ /\037(([^\037]*\/)?gh\037repo|([^\037]*\/)?git(\037-[cC]\037[^\037]*|\037-[^\037]*)*)\037clone\037/) clones = keep = 1
-    if (line ~ /\037([^\037]*\/)?(scalar\037(.*\037)?clone|gh\037repo\037(fork|create\037(.*\037)?(--template|-p|--add-readme)))[\037=]/) keep = 1
+    if (line ~ /\037([^\037]*\/)?(scalar\037(.*\037)?clone|gh\037repo\037(fork|(create|new)\037(.*\037)?(--template|-p|--add-readme)))[\037=]/) keep = 1
     if (match(line, /\037\034?([^\037]*\/)?gh\037/)) {
       bare = substr(line, RSTART + RLENGTH - 1)
       if (bare ~ /\037(merge|alias|config)(\037|$)|^\037(pr\037)?\034?[$][{]?[@*]/ || (reacts && bare ~ /\037(api|run)(\037|$)/)) keep = 1
@@ -4536,13 +4536,14 @@ judge() {
           (( ! ${#aliases[@]} )) || use_alias "$here" "gh ${words[k+1]:-}" "${words[@]:k+2}"
           (( cautious && ! reacts )) || judge_api "${raw[@]:k+1}"
           case "${words[*]:k+1:2}" in
-            'repo clone' | 'repo fork' | 'repo create')
+            'repo clone' | 'repo fork' | 'repo create' | 'repo new')
               given=(); for each in "${raw[@]:k+3}"; do fill "$each"; cut_word "$filled"; done
+              printf -v each '%s\037' '' ${given[@]+"${given[@]}"}
               if [[ ${words[k+2]} == clone ]]; then new_clone "$here" ${given[@]+"${given[@]}"}
               # A new repo has no commit yet, but for one that starts with some.
               elif [[ " ${given[*]:-} " =~ \ (--clone(=true)?|-c)\  && ( ${words[k+2]} == fork || " ${given[*]} " =~ \ (-p|(--template|--add-readme)[\ =]) ) ]]; then
                 other_clone "$here" "${given[@]}"
-              elif [[ " ${given[*]:-} " =~ \ --push(=true)?\  ]]; then
+              elif [[ $each =~ $'\037--push'(=true)?$'\037' ]]; then
                 only_refuses judge_first_push "${given[@]}"
               fi ;;
             'alias set')

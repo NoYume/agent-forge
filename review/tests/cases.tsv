@@ -9012,3 +9012,8 @@ deny	main	mkdir -p /tmp/f && ls /tmp/f $PWD && cd $_ && git commit -m x
 deny	main	mkdir -p ../f && ls . && git -C $_ commit -m x
 deny	main	mkdir -p ../f && ls . && git -C "$_" push origin HEAD
 deny	main	mkdir -p ../f && B=main && git push origin $_
+# `gh repo new`, and a `--push` that stands in a description.
+deny	plain	git init n && git -C n commit --allow-empty -m i && gh repo new o/n --private --source n --push
+deny	plain	git init n && cd n && git commit --allow-empty -m i && gh repo new n --public --source=. --push
+allow	main	gh repo create o/n --public -d "use --push later"
+allow	plain	git init -b fix/a n && git -C n commit --allow-empty -m i && gh repo new o/n --private --source n --push
