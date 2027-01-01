@@ -9160,3 +9160,14 @@ allow	feature	cd "$(mktemp -d)"; rm -rf hooks
 allow	feature	cd "$(git rev-parse --show-toplevel)"; rm -rf hooks
 allow	main	[ -d .git/hooks ] && cd .git/hooks; ls; cd ../..; rm -rf dist
 allow	main	[ -d src ] && cd src; rm -rf hooks
+# The groups of a `find`, and the folder behind its {}.
+deny	feature	find . -type d -name .git -exec chmod -R a-x {}/hooks +
+deny	feature	find . -name .git -type d -exec rm -rf {}/hooks \;
+allow	feature	find . \( -name '*.log' -o -name '*.tmp' \) ! -path './.husky/*' -delete
+allow	feature	find . -type f \( -name '*.log' -o -name '*.tmp' \) -not -path './.git/*' -not -path './.husky/*' -delete
+allow	feature	find . -not -path './.husky/*' -type f \( -name '*.sh' -o -name '*.py' \) -exec chmod -x {} +
+allow	feature	find . \( -name '*.pyc' -o -name __pycache__ \) -not -path './.git/hooks/*' -exec rm -rf {} +
+allow	feature	find . -not \( -path ./.git -prune \) -not \( -path ./.husky -prune \) -name '*.tmp' -delete
+allow	feature	find . ! \( -path './.git/*' -o -path './.husky/*' \) -name '*.tmp' -delete
+allow	feature	find . -type d -name dist -exec rm -rf {}/hooks \;
+allow	feature	find . -name '*.log' ! -path './.husky/*' -delete
