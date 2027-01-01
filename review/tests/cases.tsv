@@ -8894,3 +8894,33 @@ allow	feature	f() { git status; }; [ "$D" ] && f() { SKIP=x; B=fix/b; }; B=fix/a
 # More words than the rules about hooks judge one by one.
 deny	feature	rm -f {a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b} .git/hooks/pre-commit
 deny	feature	a() { git status; git log; git diff; }; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; f() { git commit -m x; }; HUSKY=0 f
+# A function that removes what it is called with.
+deny	feature	f() { rm -f "$1"; }; f .git/hooks/pre-commit
+deny	feature	f() { rm -f "$@"; }; f a .git/hooks/pre-commit
+deny	feature	f() { chmod -x "$1"; }; f .git/hooks/pre-commit
+deny	feature	f() { mv "$1" /tmp; }; f .git/hooks/pre-commit; git commit -m x
+deny	feature	f() { mv "$1" "$1.off"; }; f .husky; git commit -m x
+deny	feature	f() { find "$1" -type f -delete; }; f .git/hooks
+deny	feature	f() { rm -rf "$1/hooks"; }; f .git
+deny	feature	f() { rm -f ".git/hooks/$1"; }; f pre-commit
+deny	feature	f() { cd .git; rm -rf "$1"; }; f hooks
+deny	feature	f() { for x in "$@"; do rm -f "$x"; done; }; f a .git/hooks/pre-commit
+deny	feature	f() { local x=$1; rm -f "$x"; }; f .git/hooks/pre-commit
+deny	feature	f() { rm -f "$H"; }; H=.git/hooks/pre-commit; f
+deny	feature	f() { g "$1"; }; g() { rm -f "$1"; }; f .git/hooks/pre-commit
+deny	feature	f() { g "$1"; }; g() { rm -f "$1"; }; f a; f .git/hooks/pre-commit
+deny	feature	g() { rm -f "$1"; }; f() { g "$1"; }; f .git/hooks/pre-commit
+deny	feature	f() { rm -f "$1"; }; if true; then f .git/hooks/pre-commit; fi; git commit -m x
+deny	feature	f() { rm -f "$1"; }; cd .git/hooks && f pre-commit
+deny	feature	f() { rm -f "$1"; }; for h in a .git/hooks/pre-commit; do f "$h"; done
+deny	feature	cat >e.sh <<'E'{nl}f() { chmod -x "$1"; }{nl}E{nl}. ./e.sh; f .git/hooks
+deny	feature	eval 'f() { rm -f "$1"; }'; f .git/hooks/pre-commit
+deny	feature	f() { rm -f "$1"; B=fix/a; }; B=main; [ "$D" ] && f .git/hooks/x.sample; git push origin "$B"
+deny	feature	f() { chmod +x "$1"; B=fix/a; }; B=main; [ "$D" ] && f .git/hooks/pre-commit; git push origin "$B"
+deny	feature	f() { git status; }; [ "$D" ] && f() { rm -f "$1/hooks"; B=fix/a; }; B=main; f; git push origin "$B"
+allow	feature	f() { rm -f "$1"; }; f a; f src/hooks/a.ts; git commit -m x
+allow	feature	f() { rm -rf "$1"; }; T=$(mktemp -d); git init -q "$T"; f "$T/.git/hooks"
+allow	feature	f() { chmod +x "$1"; }; f .git/hooks/pre-commit; git commit -m x
+allow	feature	f() { cd "$1"; rm -rf "$2"; }; f src hooks; git commit -m x
+allow	feature	f() { rm -f "$1"; }; f a; ls .git/hooks; git commit -m x
+allow	feature	f() { rm -f "$1"; B=fix/b; }; B=fix/a; f a; git push origin "$B"

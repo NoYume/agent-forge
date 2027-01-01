@@ -992,6 +992,7 @@ ends_in_n='[[:space:]]["'"'"']?-[aeiopqsvz]*n[aeiopqsvz]*([cCFmStu][^)`;|&}]*)?[
 #   changed                     printed first: a shell gets a text of the command that another program has changed
 #   exports <words>             an `export HUSKY`, a * for a `set -a`, and a - for a `set +a`. Nothing else that the line sets counts
 #   body and bodied             around the body of a function: what it exports counts only where the function is called
+#   unread <words>              a call of such a function behind the first 300 lines of this kind
 #   unhooks                     a loop, a sum or a builtin such as `printf -v` gives a variable of the hook another value
 # read_commands <text> <cautious> <reacts> [1]: the switches are arguments, because a function sees the variables of its callers. With
 # the 1, every simple command is a run, and a file that it reads or writes is a `<` or a `>` and the name of the file in it.
@@ -1234,7 +1235,7 @@ read_commands() {
       sure[m] = piped || !fresh || block ? 0 : outer == "" ? 2 : 1
       if (keep && (varies || line ~ ("\037\034?([^\037]*\/)?(git|gh|curl|eval)\037|" shell "\037|\037(cd|pushd)\037.*[$]"))) kept[m]
       if (second && line ~ /[$]/) kept[m]
-      if (line ~ switched) for_hooks[m]
+      if (line ~ switched || (hooks && line ~ /[$]/ && (aside || line ~ /\037([^\037]*\/)?(rm|mv)\037/))) for_hooks[m]
       if (later) { kept[m]; helper[m] = program }
       if (program == "ssh") { split("", by_ssh); if (!(place(program) in prints)) for (k = taken + 1; k <= waiting; k++) by_ssh[k] }
       if (swap != "" && swap != "{}") {   # once more with the {} that xargs has without an -I
@@ -1290,8 +1291,8 @@ read_commands() {
     return line ~ switched && line !~ /\037env(\037|$)/ ? line : ""
   }
   # args are the words as the call has them, given the same ones spelled out, and front is from switches.
-  # A body that only a switch brings here is there for the rules about hooks alone. So nothing else that it sets reaches the lines behind
-  # the call.
+  # A body that only a switch, an `rm` or the like brings here is there for the rules about hooks alone. So nothing else that it sets
+  # reaches the lines behind the call.
   function call(bodies, args, given, front,   k, x, j, n, ends, gone, name, tail, n_th, plain, start, others) {
     n = split(bodies, ends, " "); start = m + 1; bodies = ""
     for (j = 1; j < n; j += 2) {
@@ -1309,7 +1310,7 @@ read_commands() {
       if (front == "" && given !~ /hook|husk/) return
       plain = 0
     }
-    if (!plain && asides > 300) return
+    if (!plain && asides > 300) { if (given ~ /hook|husk|[$`]/) { gsub(/\034/, "", given); out[++m] = "aside unread" given; free++ }; return }
     if (plain) split("", by_ssh); if (!elements && !adds) gsub(/\034/, "", args); gsub(/\034/, "", given); if (front != "") { out[++m] = "with" front; free++ }; out[++m] = "args" args; free += 2
     for (j = 1; j < n; j += 2) for (k = ends[j]; k <= ends[j + 1]; k++) {
       if (out[k] ~ /^text/) continue
@@ -4303,6 +4304,7 @@ judge() {
       or) skips=${within:+$within.}${words[1]}; continue ;;
       changed) deny "$changed_text" ;;
       unhooks) stays_hooked; continue ;;
+      unread) judge_unread "${words[@]:1}"; continue ;;
       body) bodies+=("$skips_hooks$exported_names"); continue ;;
       bodied) each=${bodies[${#bodies[@]}-1]} skips_hooks=${each:0:1} exported_names=${each:1}; unset "bodies[${#bodies[@]}-1]"; continue ;;
       exports)

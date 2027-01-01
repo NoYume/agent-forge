@@ -603,6 +603,7 @@ quick "3100 files of an rm and a folder called hooks" allow "rm -rf $(times 'a '
 quick "3100 files of an rm and a message about hooks" allow "rm -f $(times 'a ' 3100); git commit -m 'drop old hooks'"
 quick "a value of a function behind 120 lines, with a switch in front of the call" deny "g() { git status; git log; }; f() { git status; B=fix/a; }; B=main; $(times 'g; ' 60) [ "\$D" ] && SKIP=x f; git push origin "\$B""
 quick "a value of a function behind 120 lines, with the word hooks in the call" deny "g() { git status; git log; }; f() { git status; B=fix/a; }; B=main; $(times 'g; ' 60) [ "\$D" ] && f hooks; git push origin "\$B""
+quick "a hook behind 1050 calls of a function with a chmod" deny "f() { chmod -x \"\$1\"; }; $(times 'f a; ' 1050) f .git/hooks/pre-commit"
 # Nor does it take much of the time. This copy of the guard writes a line for each word that it looks up, and the count of them is the
 # same on a slow machine.
 awk '{ print } /^known\(\) \{$/ { print "  echo >>\"$LOOKED_UP\"" }' "$guard" >"$tmp/counting.sh"; chmod +x "$tmp/counting.sh"
