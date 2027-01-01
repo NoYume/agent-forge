@@ -29,7 +29,8 @@ the word behind :+ counts for nothing	value=$word; return 0 ;;	value=''; return 
 a rebase takes --no-verify cut short	--no-verify-s*) ;;	--no-v | --no-ve | --no-ver | --no-veri | --no-verif | --no-verify-s*) ;;	hooks	git rebase --no-verif other
 rebase --exec= isn't read	--ex=* | --exe=* | --exec=*) runs+=	--ex=* | --exe=*) runs+=	hooks	git rebase --exec="git commit --amend --no-verify" other
 a hook's file may go	is_made "$reached" || in_new_clone "$reached" || deny	true || deny	hooks	rm -f .git/hooks/pre-commit; git commit -m x
-chmod -x counts for nothing	(^|,)([ugoa]*-[rwst]*x|	(^|,)(	hooks	chmod -x .git/hooks/pre-commit; git commit -m x
+chmod -x counts for nothing	(-[rwXst]*[xX][rwxXst]*([-+=,]|$)|-[ugo]	(-[ugo]	hooks	chmod -x .git/hooks/pre-commit; git commit -m x
+the mode of another file counts for nothing	chmod:--ref*) off=1;	chmod:--ref*) off=0;	hooks	echo x >a; chmod --reference=a .git/hooks/pre-commit; git commit -m x
 where an mv moves to is taken for its last word	(.*)$ ]]; then to_last=0;	(.*)$ ]]; then true;	hooks	mv --target-directory=.. .git/hooks/pre-push; git push origin feature/x
 a line behind a cd into the folder of the hooks isn't kept	! near_hooks "$anywhere$here" || hooks=1	true	hooks	(cd .git/hooks && chmod -x *); git commit -m x
 braces in the name of a hook aren't worked out	cut_word "$loose$word"; else given+=("$word"); fi	given+=("$word"); else given+=("$word"); fi	hooks	mv .git/hooks{,.bak}; git commit -m x

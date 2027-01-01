@@ -3407,13 +3407,11 @@ hook_file+='|(^|[/ ])hooks\)?/[{]?((pre|post)-[{]?(commit|push|rebase|merge|merg
 # judge_hooks <program> <words>: an `rm`, `mv`, `chmod` or the like that takes a hook away or lets nobody run it. A repo that the
 # command makes, or one in a variable that it doesn't set, may be a trial.
 judge_hooks() {
-  local kind=$1 word off=1 to_last=0 wanted=() given=()
+  local kind=$1 word to_last=0 wanted=() given=()
   if (( ! aside )); then ! near_hooks "$anywhere$here" || (( (aside_words += $#) > 3000 )) || only_refuses judge_hooks "$@"; return; fi
   shift
   [[ $kind != find || ${1:-} == [!-]* ]] || set -- . "$@"   # without a folder it takes this one
   [[ $kind != find || ( " $* " == *' -delete '* && ! "${*:2}" =~ ^(-type f )?-name\ \*\.sample\ -delete$ ) ]] || return 0
-  if [[ $kind == chmod ]]; then off=0; for word; do [[ ! $word =~ ^0*([1-7]?[0246][0-7][0-7]|[0-7][0-7]?)$|(^|,)([ugoa]*-[rwst]*x|([go]*[ua][ugoa]*)?=[rw]*(,|$)) ]] || off=1; done; fi
-  (( off )) || return 0
   wanted=("$@"); set --   # bash copies these words at each call of a function
   for word in "${wanted[@]}"; do filled=$word; [[ $word != *[\$\`]* ]] || known "$word"; given+=("$filled"); done
   takes_away "$kind" "${given[@]}" || return 0
@@ -3429,6 +3427,9 @@ judge_hooks() {
     fi
   done
 }
+# A mode without the right to run for the one who owns the file, and an entry of a Mac that forbids it.
+unrunnable='^=?0*([1-7]?[0246][0-7][0-7]|[0-7][0-7]?)$|^-0*[0-7]?[1357][0-7][0-7]$|[ :]deny[ :].*execute'
+unrunnable+='|(^|,)([go]*[ua][ugoa]*)?([-+=][rwxXstugo]*)*(-[rwXst]*[xX][rwxXst]*([-+=,]|$)|-[ugo]([-+=,]|$)|=[rwst]*(,|$))'
 # takes_away <program> <words>: puts in given the words that name what such a program takes away, without the values of its options. Sets
 # to_last when the last of them only says where the others go. Ends with 1 when the options leave everything in its place.
 takes_away() {
@@ -3436,6 +3437,7 @@ takes_away() {
   shift
   given=() to_last=0
   [[ $kind != *mv ]] || to_last=1
+  [[ $kind != chmod ]] || off=0
   for word; do
     if (( next )); then next=0; continue; fi   # the value of the option in front of it
     if (( ! ended )); then
@@ -3445,12 +3447,15 @@ takes_away() {
           if [[ $word =~ ^(-[^St-]*t|--t[a-z-]*)(.*)$ ]]; then to_last=0; [[ -n ${BASH_REMATCH[2]} ]] || next=1
           elif [[ $word =~ ^(-[^St-]*S|--su[a-z]*)$ ]]; then next=1; fi
           continue ;;
+        truncate:-*) [[ ! $word =~ ^(-[co]*[rs]|--[rs][a-z]*)$ ]] || next=1; continue ;;
+        chmod:--ref*) off=1; [[ $word == *=* ]] || next=1; continue ;;   # the mode of another file
         git*:-*)   # from the index alone, or only shown. The last one counts.
           case $word in --no-c* | --no-d*) off=1 ;; --c* | --d*) off=0 ;; --pathspec-from*=*) ;; --pathspec-fr*) next=1 ;; --*) ;; *n*) off=0 ;; esac
           continue ;;
       esac
     fi
     [[ $kind != 'git rm' || $word != :\(*\)* || $word == *exclude*\)* ]] || word=${word#*\)}   # `:(top).husky`
+    [[ $kind != chmod || ! $word =~ $unrunnable ]] || off=1
     given+=("$word")
   done
   (( off ))
