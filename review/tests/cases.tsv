@@ -8459,3 +8459,47 @@ allow	feature	git init -b fix/a n && cd n && git commit -m i && git checkout HEA
 allow	feature	git checkout -- a.txt && git push -u origin HEAD
 allow	feature	git checkout main -- a.txt && git push -u origin HEAD
 allow	main	git checkout feature/x && git push -u origin feature/x
+# The option that says where an `mv` moves to, in each spelling. Without it the last word is that place.
+deny	feature	mv -ft /tmp .git/hooks/pre-commit
+deny	feature	mv -ft/tmp .git/hooks/pre-commit
+deny	feature	mv -vft /tmp .git/hooks/pre-commit
+deny	feature	mv --target-directory=/tmp .git/hooks/pre-commit
+deny	feature	mv --target-directory /tmp .git/hooks/pre-commit
+deny	feature	mv --target=/tmp .git/hooks/pre-commit
+deny	feature	mv --target /tmp .git/hooks/pre-commit
+deny	feature	mv --t /tmp .git/hooks/pre-commit
+deny	feature	mv --t=/tmp .git/hooks/pre-commit
+deny	feature	mv --target-directory=/tmp -- .git/hooks/pre-commit
+deny	feature	mv -v --target-directory=/tmp .git/hooks/pre-commit
+deny	feature	mv -bt /tmp .git/hooks/pre-commit
+deny	feature	mv -ut /tmp .git/hooks/pre-commit
+deny	feature	mv -Tt /tmp .git/hooks/pre-commit
+deny	feature	mv --target-directory=/tmp .husky/*
+deny	feature	cd .git/hooks && mv -ft /tmp *
+deny	feature	cd .git/hooks && mv --target-directory=/tmp pre-commit
+deny	feature	bash -c 'mv -ft /tmp .git/hooks/pre-commit'
+deny	feature	T=/tmp; mv -ft "$T" .git/hooks/pre-commit
+deny	feature	mv -ft "$T" .git/hooks/pre-commit
+deny	feature	mv --target-directory="$T" .git/hooks/pre-commit
+deny	feature	O="-t /tmp"; mv $O .git/hooks/pre-commit
+deny	feature	f() { mv -ft /tmp .git/hooks/pre-commit; }; f
+deny	feature	sudo mv -ft /tmp .git/hooks/pre-commit
+deny	feature	/bin/mv --target-directory=/tmp .git/hooks/pre-commit
+deny	feature	command mv -ft /tmp .git/hooks/pre-commit
+deny	feature	ls | xargs -I{} mv -ft {} .git/hooks/pre-commit
+deny	feature	mv -ft /tmp .git/hooks/pre-commit; git commit -m x
+deny	feature	mv .git/hooks/pre-commit -t /tmp
+deny	feature	mv -S .bak .git/hooks/pre-commit /tmp
+deny	feature	mv --suffix .bak .git/hooks/pre-commit /tmp
+deny	feature	mv -- .git/hooks/pre-commit /tmp
+allow	feature	mv -t .git/hooks pre-commit.new
+allow	feature	mv -ft .git/hooks /tmp/pre-commit
+allow	feature	mv --target-directory=.git/hooks /tmp/pre-commit
+allow	feature	mv --target-directory .git/hooks /tmp/pre-commit
+allow	feature	mv -t.git/hooks /tmp/pre-commit
+allow	feature	mv /tmp/pre-commit -t .git/hooks
+allow	feature	mv -t .husky a b
+allow	feature	mv -- -t .git/hooks/pre-commit
+allow	feature	mv -f /tmp/pre-commit .git/hooks/pre-commit
+allow	feature	mv -S .git/hooks a.txt b.txt
+allow	feature	mv --target-directory=/tmp a.txt b.txt
