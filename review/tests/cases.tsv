@@ -8314,6 +8314,27 @@ allow	feature	rm -f hooks/*
 allow	feature	git init -q n && rm -rf n/.git/hooks*
 allow	feature	git init -q n && rm -rf n/.git/{hooks,info}
 allow	feature	git clone -q u/r c && cd c && rm -rf .husk*
+# An `export` ends with the shell that it stands in. What this shell runs itself hands it on.
+allow	feature	bash -c 'export HUSKY=0; npm ci'; git commit -m x
+allow	feature	sh -c 'export SKIP=lint && make' && git push origin feature/x
+allow	feature	bash <<'E'{nl}export HUSKY=0{nl}npm ci{nl}E{nl}git commit -m x
+allow	feature	cat > ci.sh <<'E'{nl}export HUSKY=0{nl}npm ci{nl}E{nl}bash ci.sh; git add . && git commit -m x
+allow	feature	ssh host <<'E'{nl}export HUSKY=0{nl}npm ci{nl}E{nl}. ./env.sh; git commit -m x
+allow	feature	git submodule foreach 'export SKIP=lint; make'; git commit -m x
+allow	feature	echo 'export HUSKY=0; npm ci' | bash; git commit -m x
+deny	feature	export HUSKY=0; bash -c 'git commit -m x'
+deny	feature	bash -c 'export HUSKY=0; git commit -m x'
+deny	feature	export HUSKY=0; bash -c 'npm ci'; git commit -m x
+deny	feature	bash <<'E'{nl}export HUSKY=0{nl}git commit -m x{nl}E
+deny	feature	eval 'export HUSKY=0'; git commit -m x
+deny	feature	{ export HUSKY=0; npm ci; }; git commit -m x
+deny	feature	f() { export HUSKY=0; }; f; git commit -m x
+deny	feature	trap 'export HUSKY=0' DEBUG; git commit -m x
+deny	feature	cat > env.sh <<'E'{nl}export HUSKY=0{nl}E{nl}source env.sh; git commit -m x
+deny	feature	cat > env.sh <<'E'{nl}export HUSKY=0{nl}E{nl}. ./env.sh && git push origin feature/x
+deny	feature	source /dev/stdin <<'E'{nl}export HUSKY=0{nl}E{nl}git commit -m x
+deny	feature	cat > env.sh <<'E'{nl}export HUSKY=0{nl}E{nl}eval 'source env.sh'; git commit -m x
+deny	feature	cat > env.sh <<'E'{nl}export HUSKY=0{nl}E{nl}eval "$(cat env.sh)"; git commit -m x
 deny	feature	HUSKY=0 git rebase origin/dev
 # A function out of a text that the command writes and then runs in its own shell.
 deny	feature	cat > lib.sh <<'EOF'{nl}p() { git push origin "$1"; }{nl}EOF{nl}source lib.sh; p main

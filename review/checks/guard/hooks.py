@@ -6,7 +6,7 @@ from typing import Optional
 from shared import LONG, Command, Effect, Note, behind_ssh, distinct, first_call
 
 RULES = 'flags and settings that skip hooks'
-LEAST = (3032, 1204)
+LEAST = (3060, 1220)
 # The calls that hold no forbidden command, beside the twins and those called harmless.
 HARMLESS = ('cherry-pick', 'rebase continue')
 
@@ -128,6 +128,9 @@ FILES_AND_SWITCHES = {
     'folder of the hooks removed by a pattern': ('rm -rf .git/hook*; git commit -m x', 'rm -rf .git/log*; git commit -m x'),
     'husky switched off': ('HUSKY=0 git commit -m x', 'HUSKY=1 git commit -m x'),
     'husky switched off by export': ('export HUSKY=0; git push origin feature/x', 'export HUSKY=1; git push origin feature/x'),
+    'husky switched off in a shell of its own': ("bash -c 'export HUSKY=0; git commit -m x'", "bash -c 'export HUSKY=0; true'; git commit -m x"),
+    'husky switched off by a file': ("cat >e.sh <<'E'\nexport HUSKY=0\nE\n. ./e.sh; git commit -m x",
+                                     "cat >e.sh <<'E'\nexport HUSKY=0\nE\nbash ./e.sh; git commit -m x"),
 }
 OTHER_N = ['git merge {} other', 'git rebase {} other', 'git pull {} origin feature/x', 'git push {} origin feature/x', 'git log {} 1',
            'git cherry-pick {} abc', 'git fetch {} origin']
