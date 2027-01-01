@@ -15,10 +15,12 @@
 #     leaves these and `GIT_EXEC_PATH` as they are, and starts a git without them (`env -i`) only to read, for a setting of git, or to
 #     make a repo with `git init` or `git clone`.
 #   - A hook is skipped too by a variable of a hook manager (husky, lefthook, pre-commit, overcommit or simple-git-hooks) for a
-#     commit, a push or another command that starts hooks (`git merge`, `git rebase`, `git cherry-pick`), by the manager's
-#     `uninstall`, and by an `rm`, an `mv`, a `chmod`, a `git rm` or a `find` with `-delete` or with one of these behind `-exec` that
-#     takes the hook's file away or lets nobody run it. This holds in a repo that the command itself doesn't make, and for a path
-#     whose start stands in the command: `rm "$W/.git/hooks/pre-commit"` passes when nothing in the command sets W.
+#     commit, a push or another command that starts hooks (`git merge`, `git rebase`, `git cherry-pick`, `git pull`, `git subtree
+#     push`), also in a script that the command writes and runs, and by the manager's `uninstall`. And it is skipped when an `rm`, `mv`,
+#     `unlink`, `trash`, `truncate`, `chmod`, `git rm`, `git mv`, or a `find` with `-delete` or with one of these behind `-exec`,
+#     takes the hook's file away or lets nobody run it. Such a file may go in a repo that the command itself makes with `git init`, a
+#     clone or `mktemp`. A worktree is a part of the repo that it belongs to. A file may also go when nothing in the command sets the
+#     start of its path: `rm "$W/.git/hooks/pre-commit"` passes without a W, but not behind a `cd "$W"` or with a `git -C "$W"`.
 #   - Reactions on GitHub are the user's marks: Claude reads them, and never adds or removes one.
 #   - Claude never deletes a workflow run, its logs or an artifact: they show what a check did, also one that was stopped.
 #   - `agent-automerge resume` and changes to the gate's and the review's variables
@@ -58,7 +60,8 @@
 #     a branch too). A link to a folder counts as that folder, also one that the command makes. In a new folder
 #     (`cd "$(mktemp -d)"`) a commit is allowed, and a push that names one of those branches is not. In any other repo that a
 #     `git init` makes, a push that names no branch counts for the one that the repo is on, when the command says which folder it
-#     is. So does the `--push` of a `gh repo create`. A clone that the
+#     is. So does the `--push` of a `gh repo create`. This isn't seen for a repo that a function makes, or in a folder that only a
+#     run would tell. A clone that the
 #     command makes, with git, `scalar`, `gh repo` or `git submodule add`, is on main unless it says otherwise.
 #   - Text in a command (a heredoc, a here-string, the words of an `echo`) is judged like a
 #     command, unless nothing in the command could run it. One that another program changes before a shell
@@ -129,7 +132,8 @@
 #     A command that goes into a folder behind a link that it makes is also read as if the `ln` worked.
 #   - The guard judges up to 100 commands: calls of git and curl, a `cd`, a `mkdir` and the like, but not an `echo` or a
 #     `make`. The `$(` or `(` and the `)` around one count too, so 40 lines with `x=$(git log ...)` are too many. A longer
-#     command is refused when it commits or pushes, or when it calls gh or curl by name with a word that may write.
+#     command is refused when it commits or pushes, when it calls gh or curl by name with a word that may write, or when it may take
+#     away a hook.
 #   - A pattern (`cd ../a*`, `for d in ../*/`) names the folders that are there before the command runs. The guard looks
 #     at none for a pattern with more than two levels of `*`.
 #   - After `||` and in an `if`, a `cd`, a checkout or an `A=x` is taken to have run, although the shell may skip it. So is
