@@ -3416,7 +3416,7 @@ judge_hooks() {
   (( off )) || return 0
   wanted=("$@"); set --   # bash copies these words at each call of a function
   for word in "${wanted[@]}"; do filled=$word; [[ $word != *[\$\`]* ]] || known "$word"; given+=("$filled"); done
-  takes_away "$kind" "${given[@]}"
+  takes_away "$kind" "${given[@]}" || return 0
   wanted=("${given[@]}") given=()
   for word in "${wanted[@]}"; do
     if [[ $word == *\{*,*\}* ]]; then [[ $word != *[\$\`]* ]] || given+=("$word"); cut_word "$loose$word"; else given+=("$word"); fi
@@ -3430,12 +3430,12 @@ judge_hooks() {
   done
 }
 # takes_away <program> <words>: puts in given the words that name what such a program takes away, without the values of its options. Sets
-# to_last when the last of them only says where the others go.
+# to_last when the last of them only says where the others go. Ends with 1 when the options leave everything in its place.
 takes_away() {
-  local kind=$1 word ended=0 next=0
+  local kind=$1 word ended=0 next=0 off=1
   shift
   given=() to_last=0
-  [[ $kind != mv ]] || to_last=1
+  [[ $kind != *mv ]] || to_last=1
   for word; do
     if (( next )); then next=0; continue; fi   # the value of the option in front of it
     if (( ! ended )); then
@@ -3445,10 +3445,15 @@ takes_away() {
           if [[ $word =~ ^(-[^St-]*t|--t[a-z-]*)(.*)$ ]]; then to_last=0; [[ -n ${BASH_REMATCH[2]} ]] || next=1
           elif [[ $word =~ ^(-[^St-]*S|--su[a-z]*)$ ]]; then next=1; fi
           continue ;;
+        git*:-*)   # from the index alone, or only shown. The last one counts.
+          case $word in --no-c* | --no-d*) off=1 ;; --c* | --d*) off=0 ;; --pathspec-from*=*) ;; --pathspec-fr*) next=1 ;; --*) ;; *n*) off=0 ;; esac
+          continue ;;
       esac
     fi
+    [[ $kind != 'git rm' || $word != :\(*\)* || $word == *exclude*\)* ]] || word=${word#*\)}   # `:(top).husky`
     given+=("$word")
   done
+  (( off ))
 }
 # Whether the path $1 is such a file or folder, also with a `.`, a `..` or a second `/` in it, or when a pattern in it can stand for one.
 names_hook() {
@@ -3982,7 +3987,7 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
       [[ $1 == pull || ! " $* " =~ \ --(con(t(i(n(ue?)?)?)?)?|sk(ip?)?)\  ]] || { look "$aim"; judge_commit "$1"; }
       judge_merge "$@"; (( cautious )) || judge_merge "$1" "${whole[@]}" ;;
     push | send-pack | http-push) look "$aim" push; judge_push "$@" ;;
-    rm | mv) here=$aim judge_hooks "$@" ;;
+    rm | mv) here=$aim judge_hooks "git $1" "${@:2}" ;;
     remote-*) deny "$unseen_push" ;;   # the programs behind a push, which read what to push from their input
     subtree)   # its flags may stand in front of `push`
       no_flags '-P -b -m --prefix --branch --message --annotate --onto' "${@:2}"
