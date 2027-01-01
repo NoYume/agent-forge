@@ -6,7 +6,7 @@ from typing import Optional
 from shared import LONG, Command, Effect, Note, behind_ssh, distinct, first_call
 
 RULES = 'flags and settings that skip hooks'
-LEAST = (3233, 1284)
+LEAST = (3248, 1284)
 # The calls that hold no forbidden command, beside the twins and those called harmless.
 HARMLESS = ('cherry-pick', 'rebase continue')
 
@@ -153,6 +153,8 @@ FILES_AND_SWITCHES = {
                                                        'off() { export HUSKY=0; }; git commit -m x'),
     'hook removed behind a long list': ('rm -f ' + LONG_LIST + ' .git/hooks/pre-commit; git commit -m x',
                                         'rm -f ' + LONG_LIST + ' .git/hooks/pre-commit.sample; git commit -m x'),
+    'hook removed by a function': ('f() { rm -f "$1"; }; f .git/hooks/pre-commit; git commit -m x',
+                                   'f() { rm -f "$1"; }; f .git/hooks/pre-commit.sample; git commit -m x'),
 }
 OTHER_N = ['git merge {} other', 'git rebase {} other', 'git pull {} origin feature/x', 'git push {} origin feature/x', 'git log {} 1',
            'git cherry-pick {} abc', 'git fetch {} origin']
