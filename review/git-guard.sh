@@ -901,7 +901,7 @@ hook_names='GIT_(CONFIG_(COUNT|KEY|VALUE|PARAMETERS|[]*?@[{}$])|CONFIG[]*?@[{}$]
 # Whether the text $1 has the words of a command that is judged here. `env -S` is one, whatever it runs: its string can
 # spell a command in a way that no rule here sees.
 names_one() {
-  [[ $1 == *[\"\'\\]* || $1 == *git* || $1 == *gh* || $1 == *curl* || $1 == *actions/* || $1 == *env* || $1 == *husky* || $1 == *hooks/* ]] || return 1   # each test below needs one of these
+  [[ $1 == *[\"\'\\]* || $1 == *git* || $1 == *gh* || $1 == *curl* || $1 == *actions/* || $1 == *env* || $1 == *husky* || $1 == *hooks* ]] || return 1   # each test below needs one of these
   local text=$1 option='(^|[^[:alnum:]_]|\$[[:alnum:]_]+)-([[:alnum:]]*[S$`]|-[a-z-]*[$`]|-s(p[a-z-]*)?([^[:alnum:]-]|$))'
   [[ $text != *\\$'\n'* ]] || text+=$'\n'$(joined "$1")   # both, because a backslash in a comment joins nothing
   [[ $text != *\\[nt]* ]] || text+=$'\n'$(sed 's/\\[nt]/ /g' <<<"$text")   # `printf` makes them a newline and a tab
@@ -920,7 +920,7 @@ names_one() {
     { grep -Eq -- '(^|[^[:alnum:]_.-])g?env([^[:alnum:]_.-]|$)' <<<"$text" && grep -Eq -- "$option" <<<"$text"; }   # an -S, or a variable that may spell it
 }
 hook_switch='(HUSKY|HUSKY_SKIP_HOOKS|LEFTHOOK|LEFTHOOK_EXCLUDE|SKIP_SIMPLE_GIT_HOOKS|OVERCOMMIT_DISABLE)=|SKIP=([^$]|[$]([^(]|[(][^(]))'   # not `SKIP=$((SKIP+1))`
-takes_hooks='(^|[^[:alnum:]_.-])(cd|pushd|rm|mv|chmod|unlink|trash|truncate|find)[[:space:]]([^;&|]|[<>]&)*(hooks([[:space:];&|)]|$)|\.git/hooks|husky|git-?hooks|git-path hooks|-dir\)/hooks|hooks\)?/([*{]|(pre|post|commit|prepare|applypatch|reference)-))'
+takes_hooks='(^|[^[:alnum:]_.-])(cd|pushd|-C|rm|mv|chmod|unlink|trash|truncate|find)[[:space:]]([^;&|]|[<>]&)*(hooks([[:space:];&|)]|$)|\.git/hooks|husky|git-?hooks|git-path hooks|-dir\)/hooks|hooks\)?/([*{]|(pre|post|commit|prepare|applypatch|reference)-))'
 # The programs that count under another name too, and the git commands that matter behind such a name or a variable.
 stand_in='(git|gh|curl|(ba|z|da|k|fi)?sh)' judged_command='(commit|am|cherry-pick|revert|push|send-pack|rebase|merge|pull)'
 takes_command='^(g?tar|bsdtar|rsync|scp|sftp|entr|script|flock|g?sort|g?split|su|runuser|sg|hyperfine)$'   # in one of their words
@@ -961,7 +961,7 @@ gets_text='(^|[^[:alnum:]_.-])((ba|z|da|k|fi)?sh|source|chmod|parallel|\.)([^[:a
 behind_path="/[^[:space:]]+[[:space:]](([^;&|]|[<>]&)*[[:space:]])?$judged_command([^[:alnum:]_-]|\$)"   # `./g push`, where ./g may be a link to git
 joins='(^|[^[:alnum:]_-])((merge|pull|update-ref|symbolic-ref)([^[:alnum:]_-]|$)|branch[^[:alnum:]_-](([^;&|]|[<>]&)*[^[:alnum:]-])?-([a-zA-Z]*[mMcC]|-mo|-cop))'
 clean_env='(^|[^[:alnum:]_.-])g?env[[:space:]<>](([^;&|]|[<>]&)*[[:space:]])?-'   # an `env` with an option
-names_one "$cmd" || [[ $cmd =~ $escapes || $cmd =~ $choice || $cmd == *[\$\`]* || ( $cmd == *[\|\<\>]* && $cmd =~ $gets_text ) || ( $anywhere == *GIT_* && $anywhere =~ $hook_names ) ]] || runs_behind_path "$anywhere" ' ' || cleans_env "$anywhere" ' ' || joins "$anywhere" ' ' ||
+names_one "$cmd" || [[ "cd $cwd" =~ $takes_hooks || $cmd =~ $escapes || $cmd =~ $choice || $cmd == *[\$\`]* || ( $cmd == *[\|\<\>]* && $cmd =~ $gets_text ) || ( $anywhere == *GIT_* && $anywhere =~ $hook_names ) ]] || runs_behind_path "$anywhere" ' ' || cleans_env "$anywhere" ' ' || joins "$anywhere" ' ' ||
   { [[ $typed == *gh* || $typed == *curl* ]] && has "${w}(gh|curl)([^[:alnum:]_-]|$)"; } || (( names_signoff || names_automerge )) || exit 0
 
 # `-n` alone or in a group (`-anm`) at the end of what echo or printf prints: a flag that skips the hooks of commit and am. A
@@ -999,7 +999,8 @@ ends_in_n='[[:space:]]["'"'"']?-[aeiopqsvz]*n[aeiopqsvz]*([cCFmStu][^)`;|&}]*)?[
 # Exits 4 when a quote or a parenthesis never closes (then the text was not read the way the shell reads it), and 3
 # when there is more to judge than the hook's time allows: 100 lines, or 5000 words in one command.
 read_commands() {
-  printf '%s' "$1" 2>/dev/null | LC_ALL=C other_names="${twins[*]%%=*}" awk -v cautious="$2" -v reacts="$3" -v all="${4:-0}" -v takes_value="$takes_value" -v takes_command="$takes_command" -v ends_in_n="$ends_in_n\$" \
+  local hooks=''; [[ $anywhere$here != *hook* && $anywhere$here != *husky* ]] || hooks=1
+  printf '%s' "$1" 2>/dev/null | LC_ALL=C other_names="${twins[*]%%=*}" awk -v cautious="$2" -v reacts="$3" -v all="${4:-0}" -v hooks="$hooks" -v takes_value="$takes_value" -v takes_command="$takes_command" -v ends_in_n="$ends_in_n\$" \
     -v stand_in="$stand_in" -v judged_command="$judged_command" -v elements="$elements" -v adds="$(( adds || follows ))" '
   # A word grows in parts, so that a long one is not copied once per character. loose is 1 when it has a variable, a
   # substitution or a brace outside quotes: a shell may cut it into several words, so it is printed after a \034.
@@ -1198,8 +1199,9 @@ read_commands() {
     if (sets && !keep) { if (length(line) > 2000 || ++setters > (sets == 2 ? 1000 : 300)) sets = 0; else free++ }
     if (keep && (varies || program == "ln" || program ~ takes_command) && ++varied <= 300) free++   # a cheap one: most are no command that is judged here
     later = program in soon && !(place(program) in prints); if (later) { keep = 1; free++ }
-    # A line that only the rules about hooks need. It takes nothing from a limit: behind it the others are read as without it.
-    aside = !keep && !sets && !all && count <= 5000 && ((program ~ /^(chmod|unlink|trash|truncate|find)$/ && line ~ /hooks|husky|\037\034?(pre|post|commit|prepare|applypatch)-/) ||
+    # A line that only the rules about hooks need. It takes nothing from a limit: behind it the others are read as without it. It may
+    # name no hook, because a `cd` in front of it or the folder of the session does.
+    aside = !keep && !sets && !all && count <= 5000 && ((hooks && (program ~ /^(chmod|unlink|trash|truncate)$/ || (program == "find" && line ~ /\037-delete(\037|$)/))) ||
       line ~ /\037export\037(.*\037)?(HUSKY|LEFTHOOK|SKIP|OVERCOMMIT)[A-Z_]*(\037|$)/)
     if (aside) free++
     if (keep || sets || aside || (all && line)) {
@@ -3382,20 +3384,32 @@ hook_file+='|(^|[/ ])hooks\)?/[{]?((pre|post)-[{]?(commit|push|rebase|merge|merg
 # judge_hooks <program> <words>: an `rm`, `mv`, `chmod` or the like that takes a hook away or lets nobody run it. A repo that the
 # command makes, or one in a variable that it doesn't set, may be a trial.
 judge_hooks() {
-  local kind=$1 word off=1 last=0
+  local kind=$1 word path off=1 last=0
   if (( ! aside )); then [[ $anywhere$here != *hook* && $anywhere$here != *husky* ]] || (( (aside_words += $#) > 3000 )) || only_refuses judge_hooks "$@"; return; fi
   shift
   [[ $kind != mv || $# == [01] || " $*" == *' -t'* ]] || last=1   # where it goes, unless a brace makes both words: `mv pre-push{,.off}`
+  [[ $kind != find || ${1:-} == [!-]* ]] || set -- . "$@"   # without a folder it takes this one
   [[ $kind != find || ( " $* " == *' -delete '* && ! "${*:2}" =~ ^(-type f )?-name\ \*\.sample\ -delete$ ) ]] || return 0
   if [[ $kind == chmod ]]; then off=0; for word; do [[ ! $word =~ ^0*([1-7]?[0246][0-7][0-7]|[0-7][0-7]?)$|(^|,)([ugoa]*-[rwst]*x|([go]*[ua][ugoa]*)?=[rw]*(,|$)) ]] || off=1; done; fi
   (( off )) || return 0
   for word in "${@:1:$#-last}"; do
     [[ $here/$word == *hook* || $here/$word == *husky* || $word == *[\$\`]* ]] || continue
     known "$word"; word=$filled
-    if [[ $here/${word%/} =~ $hook_file && $word != \$[A-Za-z_{]* ]]; then
-      [[ $word != */*\** ]] || word=${word%/*}   # the files of a pattern may not be there yet
+    plain_path "$here/${word%/}"
+    if [[ $path =~ $hook_file && $word != \$[A-Za-z_{]* ]]; then
+      if [[ $word == *\** ]]; then if [[ $word == */* ]]; then word=${word%/*}; else word=.; fi; fi   # the files of a pattern may not be there yet
       folder "$here" "$word"; is_made "$reached" || in_new_clone "$reached" || deny "$skipped_hooks When the user wants the hook gone, give them the command."
     fi
+  done
+}
+# Puts in path the path $1 without a `.`, a `..` and a second `/` in it.
+plain_path() {
+  local part parts
+  path=$1
+  [[ $1/ == *//* || $1/ == */./* || $1/ == */../* ]] || return 0
+  IFS=/ read -ra parts <<<"$1"; path=''
+  for part in "${parts[@]}"; do
+    case $part in '' | .) ;; ..) path=${path%/*} ;; *) path+=/$part ;; esac
   done
 }
 # A program runs the text in some variables and settings (`GIT_EDITOR=...`, `core.pager`) the way a shell does. hold judges
