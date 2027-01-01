@@ -922,7 +922,7 @@ names_one() {
 hook_switch='(HUSKY|HUSKY_SKIP_HOOKS|LEFTHOOK|LEFTHOOK_EXCLUDE|SKIP_SIMPLE_GIT_HOOKS|OVERCOMMIT_DISABLED?|SKIP_CHECKS|SKIP_HOOKS)[+]?=|SKIP[+]?=([^$]|[$]([^(]|[(][^(]))'   # not `SKIP=$((SKIP+1))`
 # Whether the text $1 may name the folder of the hooks, also in a pattern (`.git/h*`).
 near_hooks() { [[ $1 == *hook* || $1 == *husk* || $1 == *.git/h* ]]; }
-takes_hooks='(^|[^[:alnum:]_.-])(cd|pushd|-C|rm|mv|chmod|unlink|trash|truncate|find)[[:space:]]([^;&|]|[<>]&)*(hooks([[:space:];&|)]|$)|hooks?[][*?{},]|\.git/h|husk|git-?hooks|git-path hooks|-dir\)/hooks|hooks\)?/([*{]|(pre|post|commit|prepare|applypatch|reference)-))'
+takes_hooks='(^|[^[:alnum:]_.-])(cd|pushd|-C|rm|mv|chmod|unlink|trash|truncate|find)[[:space:]]([^;&|]|[<>]&)*(hooks/*([[:space:];&|)]|$)|hooks?[][*?{},]|\.git/h|husk|git-?hooks|git-path hooks|-dir\)/hooks|hooks\)?/+([^[:space:]/]*[][*?{]|\.|(pre|post|commit|prepare|applypatch|reference)-))'
 # The programs that count under another name too, and the git commands that matter behind such a name or a variable.
 stand_in='(git|gh|curl|(ba|z|da|k|fi)?sh)' judged_command='(commit|am|cherry-pick|revert|push|send-pack|rebase|merge|pull)'
 takes_command='^(g?tar|bsdtar|rsync|scp|sftp|entr|script|flock|g?sort|g?split|su|runuser|sg|hyperfine)$'   # in one of their words
