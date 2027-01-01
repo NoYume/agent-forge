@@ -8992,3 +8992,23 @@ deny	feature	cat > lib.sh <<'EOF'{nl}p() { git push origin "$1"; }{nl}EOF{nl}. $
 allow	feature	eval 'set -e'; eval 'p() { git push origin "$1"; }'; p feature/x
 allow	feature	. ./env.sh && eval 'p() { git push origin "$1"; }' && p feature/x
 allow	feature	cat > lib.sh <<'EOF'{nl}p() { git push origin "$1"; }{nl}EOF{nl}. "$(pwd)/lib.sh"; p feature/x
+# More ways to a new repo on main: a rename, and an option behind the folder.
+deny	plain	git init -b fix/a n && cd n && git commit --allow-empty -m i && git branch -m fix/a main && git push -u origin HEAD
+deny	plain	git init n && cd n && git switch -c fix/a && git commit --allow-empty -m i && git branch -M fix/a main && git push -u origin HEAD
+deny	plain	git init -b trunk n && cd n && git commit --allow-empty -m i && git branch -m trunk main && git push -u origin HEAD
+deny	plain	git init n && cd n && git commit --allow-empty -m i && git branch -m fix/a; git branch -m fix/a main; git push -u origin HEAD
+deny	plain	git init -b fix/a n -b main && cd n && git commit --allow-empty -m i && git push -u origin HEAD
+allow	plain	git init n && cd n && git commit --allow-empty -m i && git branch -m main fix/a && git push -u origin HEAD
+allow	plain	git init n && cd n && git commit --allow-empty -m i && git branch --move main trunk && git push -u origin HEAD
+allow	plain	git init n -b fix/a && cd n && git commit --allow-empty -m i && git push -u origin HEAD
+allow	plain	git init . -q -b fix/a && git commit --allow-empty -m i && git push -u origin HEAD
+# The last word of another command than the one that made the folder.
+deny	main	mkdir -p ../f && ls . && cd $_ && git commit -m x
+deny	main	mkdir -p ../f; ls .; cd $_; git commit -m x
+deny	main	mkdir -p ../f && ls . && cd "$_" && git push origin HEAD
+deny	main	mkdir -p ../f && test -d . && cd $_ && git add . && git commit -m x
+deny	main	mkdir -p /tmp/f && echo . && cd $_ && git commit -m x
+deny	main	mkdir -p /tmp/f && ls /tmp/f $PWD && cd $_ && git commit -m x
+deny	main	mkdir -p ../f && ls . && git -C $_ commit -m x
+deny	main	mkdir -p ../f && ls . && git -C "$_" push origin HEAD
+deny	main	mkdir -p ../f && B=main && git push origin $_
