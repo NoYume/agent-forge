@@ -1234,7 +1234,7 @@ read_commands() {
       out[++m] = (aside ? "aside\037" : "run\037") outer chain piped "\037" (after == "&" && !piped); rest[m] = inert line
       sure[m] = piped || !fresh || block ? 0 : outer == "" ? 2 : 1
       if (keep && (varies || line ~ ("\037\034?([^\037]*\/)?(git|gh|curl|eval)\037|" shell "\037|\037(cd|pushd)\037.*[$]"))) kept[m]
-      if (second && line ~ /[$]/) kept[m]
+      if ((second || (adds && line ~ /\037printf\037-v/)) && line ~ /[$]/) kept[m]
       if (line ~ switched || (hooks && line ~ /[$]/ && (aside || line ~ /\037([^\037]*\/)?(rm|mv)\037/))) for_hooks[m]
       if (later) { kept[m]; helper[m] = program }
       if (program == "ssh") { split("", by_ssh); if (!(place(program) in prints)) for (k = taken + 1; k <= waiting; k++) by_ssh[k] }

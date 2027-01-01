@@ -9017,3 +9017,9 @@ deny	plain	git init n && git -C n commit --allow-empty -m i && gh repo new o/n -
 deny	plain	git init n && cd n && git commit --allow-empty -m i && gh repo new n --public --source=. --push
 allow	main	gh repo create o/n --public -d "use --push later"
 allow	plain	git init -b fix/a n && git -C n commit --allow-empty -m i && gh repo new o/n --private --source n --push
+# A `printf -v` in a function that sets a variable of its caller.
+deny	feature	get() { printf -v "$1" '%s' main; }; get br; git push origin "$br"
+deny	feature	f() { printf -v "$1" %s "$2"; }; f b main; git push origin "$b"
+deny	feature	f() { local __out=$1; printf -v "$__out" %s main; }; f b; git push origin "$b"
+deny	feature	lab() { printf -v "$1" %s "$2"; }; lab l approved; gh pr edit 5 --add-label "$l"
+allow	feature	f() { printf -v "$1" %s "$2"; }; f b feature/x; git push origin "$b"
