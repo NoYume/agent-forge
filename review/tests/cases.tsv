@@ -8535,3 +8535,37 @@ allow	feature	git init -qb fix/a "$HOME/n" && cd "$HOME/n" && git commit --allow
 allow	feature	git init --initial fix/a "$HOME/n" && cd "$HOME/n" && git commit --allow-empty -m x && git push -u origin HEAD
 allow	main	git init -qb fix/a "$HOME/n" && cd "$HOME/n" && git commit --allow-empty -m x && git push -u origin HEAD
 allow	feature	cd "$(mktemp -d)" && git init -qb main && git commit -q --allow-empty -m x && git push -q ../o.git HEAD
+# A `git rm --cached` leaves the file on disk, and a dry run only shows what it would do. The last of two options counts.
+deny	feature	git rm ":(top).husky/pre-commit"
+deny	feature	git rm --cached --no-cached .husky/pre-commit
+deny	feature	git rm -n --no-dry-run .husky/pre-commit
+deny	feature	git rm -- --cached .husky/pre-commit
+deny	feature	git mv .husky/pre-commit a
+deny	feature	git rm -rf .husky
+deny	feature	git rm --cached a.txt; rm .husky/pre-commit
+allow	feature	git rm --cached .husky/pre-commit
+allow	feature	git rm --cach .husky/pre-commit
+allow	feature	git rm --c .husky/pre-commit
+allow	feature	git rm -r --cached .husky/pre-commit
+allow	feature	git rm -rf --cached .husky/pre-commit
+allow	feature	git rm -n .husky/pre-commit
+allow	feature	git rm --dry-run .husky/pre-commit
+allow	feature	git rm --dry .husky/pre-commit
+allow	feature	git rm --d .husky/pre-commit
+allow	feature	git rm -rn .husky/pre-commit
+allow	feature	git rm -nr .husky/pre-commit
+allow	feature	git rm -nrf .husky/pre-commit
+allow	feature	git rm -qn .husky/pre-commit
+allow	feature	git rm --cached -- .husky/pre-commit
+allow	feature	git rm --ignore-unmatch --cached .husky/pre-commit
+allow	feature	git rm --no-cached --cached .husky/pre-commit
+allow	feature	git rm .husky/pre-commit --cached
+allow	feature	git rm -r .husky/_ --cached
+allow	feature	git -C . rm --cached .husky/pre-commit
+allow	feature	git mv -n .husky/pre-commit a
+allow	feature	git mv --dry-run .husky/pre-commit a
+allow	feature	git mv --dry .husky/pre-commit a
+allow	feature	git mv -nv .husky/pre-commit a
+allow	feature	git mv -kn .husky/pre-commit a
+allow	feature	F=--cached; git rm $F .husky/pre-commit
+allow	feature	git rm -r --cached .husky/_
