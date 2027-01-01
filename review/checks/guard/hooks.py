@@ -6,7 +6,7 @@ from typing import Optional
 from shared import LONG, Command, Effect, Note, behind_ssh, distinct, first_call
 
 RULES = 'flags and settings that skip hooks'
-LEAST = (3320, 1284)
+LEAST = (3334, 1284)
 # The calls that hold no forbidden command, beside the twins and those called harmless.
 HARMLESS = ('cherry-pick', 'rebase continue')
 
@@ -165,6 +165,8 @@ FILES_AND_SWITCHES = {
                                                        "cat >c.sh <<'E'\ngit commit -m x\nE\nHUSKY=0 true; bash c.sh"),
     'hook removed in the folder that git names': ('(cd `git rev-parse --git-path hooks` && rm -f pre-commit); git commit -m x',
                                                   '(cd `git rev-parse --git-path hooks` && ls); git commit -m x'),
+    'hook removed behind a cd that may not work': ('(cd "$(git rev-parse --git-path hooks)"; rm -f pre-commit); git commit -m x',
+                                                   '(cd "$(git rev-parse --git-path hooks)"; ls); git commit -m x'),
 }
 OTHER_N = ['git merge {} other', 'git rebase {} other', 'git pull {} origin feature/x', 'git push {} origin feature/x', 'git log {} 1',
            'git cherry-pick {} abc', 'git fetch {} origin']

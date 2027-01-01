@@ -9138,3 +9138,25 @@ allow	feature	rm -rf .claude/worktrees/git-hooks
 allow	feature	rm -rf "$(git rev-parse --show-toplevel 2>/dev/null)/dist"
 allow	feature	H=$(git config core.hooksPath); echo "$H"; rm -rf dist
 allow	feature	rm -f git-hooks/README.md
+# A `cd` that may not work: the folder that it would go to, and the one in front of it.
+deny	feature	cd "$(git rev-parse --git-dir)"; find hooks -delete
+deny	feature	cd "$(git rev-parse --git-path hooks)"; rm pre-commit
+deny	feature	cd "$(git rev-parse --git-path hooks)"{nl}chmod -x pre-commit
+deny	feature	cd "$(git rev-parse --git-path hooks)" || exit 1; rm pre-commit
+deny	feature	H=$(git rev-parse --git-path hooks); cd "$H"; mv pre-commit pre-commit.off; cd -
+deny	feature	cd "$(git rev-parse --git-dir)/hooks"; rm pre-commit
+deny	feature	cd "$(git rev-parse --git-dir)"; rm -rf hooks
+deny	feature	pushd "$(git rev-parse --git-path hooks)"; rm pre-commit; popd
+deny	main	[ -d .git/hooks ] && cd .git/hooks; rm pre-commit
+deny	main	if [ -d .git/hooks ]; then cd .git/hooks; chmod -x pre-commit; fi
+deny	main	test -d .git/hooks && { cd .git/hooks; mv pre-commit pre-commit.off; }
+deny	main	git fetch && cd .git/hooks{nl}rm pre-commit
+deny	main	if [ -d .git ]; then cd .git; rm -rf hooks; fi
+allow	feature	cd "$1" && ls; rm -f "$1/.git/hooks/pre-commit"
+allow	feature	f() { rm -f "$1/.git/hooks/pre-commit"; }; f "$W"
+allow	feature	rm "$1/.git/hooks/pre-commit"
+allow	feature	for r in "$@"; do rm -f "$r/.git/hooks/pre-commit"; done
+allow	feature	cd "$(mktemp -d)"; rm -rf hooks
+allow	feature	cd "$(git rev-parse --show-toplevel)"; rm -rf hooks
+allow	main	[ -d .git/hooks ] && cd .git/hooks; ls; cd ../..; rm -rf dist
+allow	main	[ -d src ] && cd src; rm -rf hooks
