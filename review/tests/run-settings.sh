@@ -855,10 +855,10 @@ days_ago 13; go scripts/doctor.sh; is "an archive of 13 days" "0 " "$rc $out"
 days_ago 15; go scripts/doctor.sh; is "an archive of 15 days: status" 2 "$rc"; has "an archive of 15 days: message" "14 days" "$out"
 go scripts/backup.sh; go scripts/doctor.sh; is "a newer one beside it" "0 " "$rc $out"
 # Each run makes an archive of its own, also within one second, which the stand-in for date names twice. Nothing else is left.
-echo '{"mine": 2}' >"$c/home/.claude.json"; before=$(cksum "$c/home/Backups"/*); mkdir "$c/bin" "$c/tmp"
+echo '{"mine": 2}' >"$c/home/.claude.json"; older=("$c/home/Backups"/*); before=$(cksum "${older[@]}"); mkdir "$c/bin" "$c/tmp"
 printf '#!/bin/bash\necho x >>%q\necho "2027-01-01-00000$(( $(wc -l <%q) / 3 ))"\n' "$c/dates" "$c/dates" >"$c/bin/date"; chmod 755 "$c/bin/date"
 for i in 1 2; do TMPDIR=$c/tmp PATH=$c/bin:$PATH go scripts/backup.sh; is "backup.sh again, $i: its archive has the file of now" "0 {\"mine\": 2}" "$rc $(tar -xzOf "${out%%  *}" .claude.json)"; done
-is "backup.sh again: the older ones stay" "4 $before" "$(find "$c/home/Backups" -type f | wc -l | tr -d ' ') $(cksum "$c/home/Backups"/* | head -n 2)"
+is "backup.sh again: the older ones stay" "4 $before" "$(find "$c/home/Backups" -type f | wc -l | tr -d ' ') $(cksum "${older[@]}")"
 is "backup.sh again: no other file is left" "" "$(ls -A "$c/tmp")"; rm "$c/bin/date"
 # What tar can't finish isn't saved under the name of an archive. A file that changes while tar reads is no such fault.
 before=$(ls "$c/home/Backups")
