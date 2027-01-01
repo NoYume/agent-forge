@@ -21,6 +21,7 @@ a refspec with a star isn't read	[[ $name != *\** || refs/heads/$each	[[ -n $nam
 the redirections in a substitution aren't left out	t = adds ? printing(	t = 0 ? printing(	pushes	G=$(which git 2>&1); $G push origin main
 a function of an eval isn't read	|| inlined=$(with_functions <<<"$cmd")	|| true	pushes	eval 'f() { git push origin "$1"; }'; f main
 the branch of a new repo isn't known	made+=("$to") made_on+=("$on")	made+=("$to") made_on+=('')	pushes	git init -q -b dev ../n && cd ../n && git commit --allow-empty -m x && git push -f u HEAD
+a path counts as a branch in a new repo	[[ $sub == checkout && ! $new =~	[[ $sub == none && ! $new =~	pushes	git init -q -b dev ../n && cd ../n && echo x >a && git add a && git commit -m x && git checkout . && git push -f u HEAD
 printf -v sets no variable	if (( (adds || follows) && sets == 1 ))	if (( follows && sets == 1 ))	pushes	printf -v b main; git push origin "$b"
 zsh's cut in quotes isn't known	if (i in cut) loose = 1	if (0) loose = 1	pushes	b="feature/x main"; git push origin "${=b}"
 the word behind :+ counts for nothing	value=$word; return 0 ;;	value=''; return 0 ;;	hooks	git commit ${CI:+--no-verify} -m x
