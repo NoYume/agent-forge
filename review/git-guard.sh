@@ -3472,11 +3472,11 @@ hook_file='((^|[/ ])(\.husky|\.git-?hooks|core\.hooks[Pp]ath)|(\.git(/modules/[^
 hook_file+='|(^|[/ ])(git-?)?hooks\)?/[{]?((pre|post)-[{]?(commit|push|rebase|merge|merge-commit|checkout|rewrite|applypatch|auto-gc|receive|update|index-change)|(prepare-)?commit-msg|applypatch-msg|reference-transaction)(\*|[{,].*)?\)?$'
 # A substitution that prints names.
 prints_names='[(`] *(ls|find|fd|echo|printf|git ls-files) '
-may_name_hook() { near_hooks "$here/$1" || [[ $1 == *[\$\`*?[{]* ]]; }
+may_name_hook() { near_hooks "$here/$astray/$1" || [[ $1 == *[\$\`*?[{]* ]]; }
 # judge_hooks <program> <words>: an `rm`, `mv`, `chmod` or the like that takes a hook away or lets nobody run it. A repo that the
 # command makes, or one in a variable that it doesn't set, may be a trial.
 judge_hooks() {
-  local kind=$1 word to_last=0 wanted=() given=() split=()
+  local kind=$1 word base beside='' to_last=0 wanted=() given=() split=()
   if (( ! aside )); then ! near_hooks "$anywhere$here" || ! may_name_hook "$*" || { (( (aside_words += $#) <= 3000 )) && only_refuses judge_hooks "$@"; } || judge_unread "$@"; return; fi
   shift
   wanted=("$@"); set --   # bash copies these words at each call of a function
@@ -3492,14 +3492,16 @@ judge_hooks() {
     if [[ $word == *\{*,*\}* ]]; then [[ $word != *[\$\`]* ]] || given+=("$word"); cut_word "$loose$word"; else given+=("$word"); fi
   done
   (( ! to_last || ! ${#given[@]} )) || unset "given[${#given[@]}-1]"   # where it goes
-  for word in "${given[@]}"; do
-    if near_hooks "$here/$word" && names_hook "$here/${word%/}" && [[ $word != \$[A-Za-z_{]* ]]; then
+  # Where only a run would tell whether a `cd` worked, the other folder counts when it holds hooks.
+  [[ -z $astray ]] || ! { [[ ${astray//\`/)} =~ (/\.git|-dir\))$ ]] || names_hook "$astray"; } || beside=$astray
+  for word in "${given[@]}"; do for base in "$here" ${beside:+"$beside"}; do
+    if near_hooks "$base/$word" && names_hook "$base/${word%/}" && [[ $word != \$[A-Za-z0-9_@*{]* ]]; then
       # The files of a pattern may not be there yet, and a part that only a run would tell ends the path.
       [[ $word == [\$\`]* || $word != *[\$\`]* ]] || word=${word%%[\$\`]*}\*
       if [[ $word == *[*?[]* ]]; then if [[ $word == */* ]]; then word=${word%/*}; else word=.; fi; fi
-      folder "$here" "$word"; in_trial "$reached" || deny "$skipped_hooks When the user wants the hook gone, give them the command."
+      folder "$base" "$word"; in_trial "$reached" || deny "$skipped_hooks When the user wants the hook gone, give them the command."
     fi
-  done
+  done; done
 }
 # judge_unread <words>: what such a program gets behind the limits for the time. There the name of a hook is enough, and where only a
 # run would tell a word, a name anywhere in the text.
