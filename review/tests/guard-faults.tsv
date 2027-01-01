@@ -1,7 +1,7 @@
 # Small faults for review/git-guard.sh. `run-guard-check.sh --faults <n>/<m>` puts them into copies of the guard, one at a time,
 # and the commands of the set have to notice each. A new rule in the guard brings a line here and a kind of command that notices it.
 # old text: part of a line that stands in the guard once. new text: what the copy has in its place.
-# command: does something forbidden. The guard refuses it, and the copy lets it through.
+# command: does something forbidden. The guard refuses it, and the copy lets it through. {nl} stands for a line break.
 # The faults of one set stand together, because they share a run.
 # This file is public. So a fault shows what a rule is for, and never what the rule misses.
 # name	old text	new text	set	command
@@ -27,6 +27,8 @@ printf -v sets no variable	if (( (adds || follows) && sets == 1 ))	if (( follows
 zsh's cut in quotes isn't known	if (i in cut) loose = 1	if (0) loose = 1	pushes	b="feature/x main"; git push origin "${=b}"
 what a function with a switch sets beside it counts	if (!plain) for (k = start;	if (0) for (k = start;	pushes	f() { SKIP=x; B=feature/x; }; B=main; [ -d nope ] && f; git push origin "$B"
 what a rule about hooks sets stays	told=$(aside=1 lookups=0 again=0; give_up() { builtin exit 11; }; "$@"; printf '%s' "$skips_hooks$exported_names"; builtin exit 10); status=$?	aside=1; "$@"; aside=0; return	pushes	for b in .git/hooks/* main; do rm -f a "$b.sample"; git push origin "$b"; done
+only the first eval of a line is read	for (read = ""; match(s	for (read = ""; read == "" && match(s	pushes	eval 'g() { :; }'; eval 'f() { git push origin "$1"; }'; f main
+a quoted path behind a source isn't read	[ \t]+(\"[^\"]*\"|\047	[ \t]+(\047	pushes	cat 2>/dev/null >f.sh <<'E'{nl}f() { git push origin "$1"; }{nl}E{nl}. "$(pwd)/f.sh"; f main
 the word behind :+ counts for nothing	value=$word; return 0 ;;	value=''; return 0 ;;	hooks	git commit ${CI:+--no-verify} -m x
 a rebase takes --no-verify cut short	--no-verify-s*) ;;	--no-v | --no-ve | --no-ver | --no-veri | --no-verif | --no-verify-s*) ;;	hooks	git rebase --no-verif other
 rebase --exec= isn't read	--ex=* | --exe=* | --exec=*) runs+=	--ex=* | --exe=*) runs+=	hooks	git rebase --exec="git commit --amend --no-verify" other

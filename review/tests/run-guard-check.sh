@@ -128,7 +128,7 @@ PY
     is "$name: how often review/git-guard.sh holds the old text" 1 "$places"
     [[ $places == 1 ]] || continue
     # Its command alone, which shows that the fault opens something.
-    new "fault-$number-command"
+    new "fault-$number-command"; command=${command//\{nl\}/$'\n'}
     gives "$set" "$command"
     go /out/out.json /guards/real.sh "/guards/fault-$number.sh" "$set"
     said="$rc $(rows '"\(.bash != null or .zsh != null) \(.old) \(.new)"')"
