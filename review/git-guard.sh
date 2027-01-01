@@ -984,12 +984,14 @@ ends_in_n='[[:space:]]["'"'"']?-[aeiopqsvz]*n[aeiopqsvz]*([cCFmStu][^)`;|&}]*)?[
 #   ( and )                     a subshell or a substitution, one in an unquoted heredoc too: a `cd` in it ends with it
 #   done <1|0>                  the end of a `for` or a `select`, whose words came as a `run`; 1 when it has a `break`
 #   clones                      printed first: the command clones a repo
+#   aside ...                   a line that only the rules about hooks need: a run without its `run`, or another one
 #   other                       from here on a program ran that may remove files, printed once
 #   or <chain>                  this chain stands behind a `||`, so its first command may be skipped
 #   args <words> and back       around the commands of a function's body, which come again where the function is called
 #   with <words>                in front of args: what stands before the name of the function, with the switch of a hook manager in it
 #   changed                     printed first: a shell gets a text of the command that another program has changed
 #   exports <words>             an `export HUSKY`, a * for a `set -a`, and a - for a `set +a`. Nothing else that the line sets counts
+#   body and bodied             around the body of a function: what it exports counts only where the function is called
 #   unhooks                     a loop, a sum or a builtin such as `printf -v` gives a variable of the hook another value
 # read_commands <text> <cautious> <reacts> [1]: the switches are arguments, because a function sees the variables of its callers. With
 # the 1, every simple command is a run, and a file that it reads or writes is a `<` or a `>` and the name of the file in it.
@@ -1065,6 +1067,7 @@ read_commands() {
       if (leads) {   # still among the words a command can start with
         if (word ~ (cautious ? "^(if|for|while|until|case|select|[{])$" : "^(if|while|until|case|select|[{])$")) block++   # the body of a `for` runs
         if ((word ~ /^(fi|esac|\})$/ || (word == "done" && (cautious || loops[nested] != "for"))) && block) block--
+        if (word == "{" && def != "") { out[++m] = "body"; free++ }
         if (word ~ /^(for|select|while|until|\{)$/) { loops[++nested] = word; defs[nested] = word == "{" ? def : ""; def_at[nested] = m + 1; feeds[d, nested] = word == "{" ? feed : 0; mosts[d, nested] = mixed[d, nested] = 0; has_do[nested] = breaks[nested] = 0; if (word ~ /^[fs]/) keep = 1 }
         else if (word == "do") has_do[nested] = 1
         else if (word == "done") { while (nested > nests[d] && loops[nested] == "{") nested--; end_loop() }
@@ -1214,7 +1217,7 @@ read_commands() {
     # name no hook, because a `cd` in front of it or the folder of the session does.
     aside = !keep && !sets && !all && count <= 5000 && hooks && (program ~ /^(chmod|unlink|trash|truncate)$/ || line ~ /\037([^\037]*\/)?find\037(.*\037)?(-delete|([^\037]*\/)?(chmod|unlink|trash|truncate))(\037|$)/)
     if (aside) free++
-    if (!keep && !sets && !all && line ~ /\037(export|declare|typeset|local|set|setopt)\037/ && (bare = exports()) != "") { out[++m] = "exports" bare; free++ }
+    if (!keep && !sets && !all && line ~ /\037(export|declare|typeset|local|set|setopt)\037/ && (bare = exports()) != "") { out[++m] = "exports" bare; for_hooks[m]; free++ }
     if (keep || sets || aside || (all && line)) {
       # A `cd` before a pipe moves nothing after it. In the last part of a pipe it does in zsh and not in bash, so
       # there it is a chain of its own that may not run.
@@ -1225,6 +1228,7 @@ read_commands() {
       sure[m] = piped || !fresh || block ? 0 : outer == "" ? 2 : 1
       if (keep && (varies || line ~ ("\037\034?([^\037]*\/)?(git|gh|curl|eval)\037|" shell "\037|\037(cd|pushd)\037.*[$]"))) kept[m]
       if (second && line ~ /[$]/) kept[m]
+      if (line ~ switched) for_hooks[m]
       if (later) { kept[m]; helper[m] = program }
       if (program == "ssh") { split("", by_ssh); if (!(place(program) in prints)) for (k = taken + 1; k <= waiting; k++) by_ssh[k] }
       if (swap != "" && swap != "{}") {   # once more with the {} that xargs has without an -I
@@ -1251,7 +1255,7 @@ read_commands() {
   }
   function end_loop() {
     if (nested <= nests[d]) return
-    if (defs[nested] != "") made(defs[nested], def_at[nested], all_of())
+    if (defs[nested] != "") { made(defs[nested], def_at[nested], all_of()); out[++m] = "bodied"; free++ }
     if (loops[nested] ~ /^[fs]/) { out[++m] = "done\037" breaks[nested]; free++ }
     closed = all_of(); nested--; if (closed > mosts[d, nested]) mosts[d, nested] = closed
   }
@@ -1260,7 +1264,7 @@ read_commands() {
   function made(name, from, gives,   k, old, older) {
     if (sub(/^[?]/, "", name) && (old = place(name)) in prints) { older = body[old]; if (prints[old] > gives) gives = prints[old] }
     name = name SUBSEP scope[d]; body[name] = older; prints[name] = gives
-    for (k = from; k <= m; k++) if (k in kept) { body[name] = older from " " m " "; break }
+    for (k = from; k <= m; k++) if (k in kept || k in for_hooks) { body[name] = older from " " m " "; break }
   }
   function may_be() { return fresh && !block && loops[nested] != "for" ? "" : "?" }   # a `for` may have no words
   # The key of a function in prints and body. One that is made in a subshell ends with it, and hides one of the same name
@@ -1277,29 +1281,42 @@ read_commands() {
   # The words of the line in front of the name, or all of them without one, when a switch of a hook manager is among them. env runs no function.
   function switches(line, name) {
     if (name != "") line = substr(line, 1, index(line "\037", "\037" name "\037") - 1)
-    return line ~ /\037\034?(HUSKY|LEFTHOOK|SKIP|OVERCOMMIT)[A-Z_]*[+]?=/ && line !~ /\037env(\037|$)/ ? line : ""
+    return line ~ switched && line !~ /\037env(\037|$)/ ? line : ""
   }
   # args are the words as the call has them, given the same ones spelled out, and front is from switches.
-  function call(bodies, args, given, front,   k, x, j, n, ends, gone, name, tail, n_th) {
+  # A body that only a switch brings here is there for the rules about hooks alone. So nothing else that it sets reaches the lines behind
+  # the call.
+  function call(bodies, args, given, front,   k, x, j, n, ends, gone, name, tail, n_th, plain, start, others) {
+    n = split(bodies, ends, " "); start = m + 1; bodies = ""
+    for (j = 1; j < n; j += 2) {
+      x = ends[j] " " ends[j + 1] " "
+      for (k = ends[j]; k <= ends[j + 1]; k++) if (k in kept) { bodies = bodies x; x = ""; break }
+      others = others x
+    }
+    plain = bodies != ""
+    if (plain && others != "") { call(others, args, given, front); call(bodies, args, given, front); return }
+    if (!plain) bodies = others
+    n = split(bodies, ends, " ")
     # So that a long script is judged in time.
-    if (replayed > 100 && given !~ ("[\037\/:](main|master|dev|" substr(judged_command, 2) "(\037|$)") &&
+    if (plain && replayed > 100 && given !~ ("[\037\/:](main|master|dev|" substr(judged_command, 2) "(\037|$)") &&
       tolower(given) !~ /approved|needs-review|graphql|\037(-x|--method|--request|(dis|en)able|repo|label|workflow|variable|secret|ruleset|rs|(ssh|gpg)-key)/) return
-    split("", by_ssh); if (!elements && !adds) gsub(/\034/, "", args); gsub(/\034/, "", given); if (front != "") { out[++m] = "with" front; free++ }; out[++m] = "args" args; free += 2; n = split(bodies, ends, " ")
+    if (!plain && asides > 300) return
+    if (plain) split("", by_ssh); if (!elements && !adds) gsub(/\034/, "", args); gsub(/\034/, "", given); if (front != "") { out[++m] = "with" front; free++ }; out[++m] = "args" args; free += 2
     for (j = 1; j < n; j += 2) for (k = ends[j]; k <= ends[j + 1]; k++) {
       if (out[k] ~ /^text/) continue
-      x = out[k]; if (x ~ /^aside\037/ && ++asides > 1000) continue
+      x = out[k]; if ((!plain || x ~ /^aside/) && ++asides > 1000) continue
       if (k in sure) sub(/^(run|aside)\037/, "&" outer chain ".", x)
-      out[++m] = x; if (x !~ /^((aside|with|exports)\037|unhooks$)/) replayed++; free++
+      out[++m] = x; if (x !~ /^((aside|with|exports)\037|(unhooks|bod(y|ied))$)/ && plain) replayed++; free++
       if (k in sure) { sure[m] = sure[k]; rest[m] = rest[k] }
-      if (k in kept) kept[m]
+      if (k in kept && plain) kept[m]; else if (k in kept || k in for_hooks) for_hooks[m]
       # A function that is made below the body which calls it. The limits are for the time.
       if (k in helper) {
         if (body[place(helper[k])] == "") helper[m] = helper[k]
-        else if (deep < 9 && replayed < 1000) { deep++; x = behind(rest[k], helper[k]); call(body[place(helper[k])], x, spelled(x, behind_words(given, gone)), switches(rest[k], helper[k])); deep-- }
+        else if (deep < 9 && (plain ? replayed : asides) < 1000) { deep++; x = behind(rest[k], helper[k]); call(body[place(helper[k])], x, spelled(x, behind_words(given, gone)), switches(rest[k], helper[k])); deep-- }
       }
       x = rest[k]; sub(/^\037function\037[^\037]+/, "", x); sub(/^(\037(do|then|else|\{))+/, "", x); if (x ~ /^\037shift(\037|$)/) gone += x ~ /^\037shift\037[1-9]$/ ? substr(x, 8) : 1
       # The first of the words that a function hands on may be a function too: `run() { "$@"; }; run push main`.
-      if (deep < 9 && replayed < 1000 && match(rest[k], /^(\037function\037[^\037]+)?(\037(do|then|else|elif|if|while|until|time|!|\{|[A-Za-z_][A-Za-z0-9_]*=[^\037]*))*\037\034?[$][{]?([*1]|@(:[2-8])?)[}]?(\037|$)/)) {
+      if (deep < 9 && (plain ? replayed : asides) < 1000 && match(rest[k], /^(\037function\037[^\037]+)?(\037(do|then|else|elif|if|while|until|time|!|\{|[A-Za-z_][A-Za-z0-9_]*=[^\037]*))*\037\034?[$][{]?([*1]|@(:[2-8])?)[}]?(\037|$)/)) {
         x = substr(rest[k], 1, RLENGTH); n_th = match(x, /@:[2-8]/) ? substr(x, RSTART + 2, 1) : 1
         name = substr(behind_words(given, gone + n_th - 1), 2); sub(/\037.*/, "", name)
         if (name != "" && body[place(name)] != "") {
@@ -1309,6 +1326,7 @@ read_commands() {
       }
     }
     out[++m] = "back"
+    if (!plain) for (k = start; k <= m; k++) { if (!sub(/^run\037/, "aside\037", out[k]) && out[k] !~ /^aside/) out[k] = "aside " out[k] }
   }
   # Whether the `((` whose second bracket is at k is a sum: that ends in a `))`.
   function is_sum(k,   c, deep, quote) {
@@ -1557,7 +1575,7 @@ read_commands() {
       add(c)
     }
   }
-  BEGIN { RS = "\001"; takes_code = "(python[0-9.]*|perl|ruby|node|bun|php|osascript)"; shell = "\037(([^\037]*/)?(ba|z|da|k|fi)?sh|\034?[$][{]?(BASH|SHELL)[}]?)"
+  BEGIN { RS = "\001"; switched = "\037\034?(HUSKY|LEFTHOOK|SKIP|OVERCOMMIT)[A-Z_]*[+]?="; takes_code = "(python[0-9.]*|perl|ruby|node|bun|php|osascript)"; shell = "\037(([^\037]*/)?(ba|z|da|k|fi)?sh|\034?[$][{]?(BASH|SHELL)[}]?)"
     for (k = split(ENVIRON["other_names"], links, " "); k > 0; k--) copies[links[k]] }   # from the text around this one
   {
     inner_dollar = cautious ? "$" : "\033"; gsub(/\002/, ""); gsub(/[\033-\037]/, "?")
@@ -2037,13 +2055,20 @@ forget() {
 loose=$'\034' blank=$'[[:space:]\036]'
 hooked=$'(^|[^A-Za-z0-9_-])(-c|--config|--config-env)([[:space:]\036=]*)["\']?[Cc][Oo][Rr][Ee]\\.[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]'
 # What only the rules about hooks and about the first push of a new repo need runs in a process of its own, where aside is 1. So
-# nothing that it sets, counts or looks up reaches the commands behind it. Only a refusal comes out. At a limit it ends without one.
+# nothing that it sets, counts or looks up reaches the commands behind it. Only a refusal comes out, and which switches of a hook
+# manager are exported. At a limit it ends without either.
 aside=0 asides=0
 only_refuses() { # only_refuses <function> <words>, up to 100 times
+  local told status
   (( ! aside )) || { "$@"; return; }
   (( ++asides <= 100 )) || return 0
-  ( aside=1 lookups=0 again=0; give_up() { builtin exit 10; }; "$@"; builtin exit 10 )
-  case $? in 10) ;; 0) exit 0 ;; 2) exit 2 ;; *) broken "$no_program" ;; esac   # 0 is from deny, and 2 from broken
+  told=$(aside=1 lookups=0 again=0; give_up() { builtin exit 11; }; "$@"; printf '%s' "$skips_hooks$exported_names"; builtin exit 10); status=$?
+  case $status in
+    10) exported_names=${told:1}; (( ${told:0:1} != 2 )) || skips_hooks=2 ;;
+    11) ;;
+    0 | 2) printf '%s\n' "$told"; exit "$status" ;;   # from deny and from broken
+    *) broken "$no_program" ;;
+  esac
 }
 known_aside() { # known, for such a rule
   filled=$1
@@ -4221,7 +4246,7 @@ judge() {
   local loose_words commands status line words raw split name named out each whole joined sure sets names runner in_env bare was from_array k within=$chain chain=$chain outer=() first handed switched=$skips_hooks with=0
   local around=${cleared:-0} cleared   # 1 where git starts without the variables of the session
   local far=''   # 1 when the last command is an `ssh` to another machine, for the heredoc that it reads
-  local lines=() at given=() values=() loop_at=() loop_name=() loop_next=() loop_end=() loop_from=() loop_full=()
+  local lines=() bodies=() at given=() values=() loop_at=() loop_name=() loop_next=() loop_end=() loop_from=() loop_full=()
   local sets_one='\$\{[A-Za-z_][A-Za-z0-9_]*:?='   # `: ${B:=main}`
   if [[ -n ${2:-} ]]; then commands=$2 status=0
   else
@@ -4233,10 +4258,11 @@ judge() {
   while IFS= read -r line; do lines+=("$line"); done <<<"$commands"
   for (( at = 0; at < ${#lines[@]}; at++ )); do
     IFS=$'\037' read -ra words <<<"${lines[at]}"$'\037'   # `read` drops an empty last field
-    if [[ ${words[0]:-} == aside ]]; then   # a line that only the rules about hooks need, and those right behind it
+    if [[ ${words[0]:-} == aside* ]]; then   # a line that only the rules about hooks need, and those right behind it
       was=''
-      while [[ ${words[0]:-} == aside ]] && (( (aside_words += ${#words[@]} + 3) <= 3000 )); do
-        was+=run${lines[at]#aside}$'\n'; IFS=$'\037' read -ra words <<<"${lines[++at]:-}"$'\037'
+      while [[ ${words[0]:-} == aside* ]] && (( (aside_words += ${#words[@]} + 3) <= 3000 )); do
+        if [[ ${words[0]} == aside ]]; then was+=run${lines[at]#aside}$'\n'; else was+=${lines[at]#aside }$'\n'; fi
+        IFS=$'\037' read -ra words <<<"${lines[++at]:-}"$'\037'
       done
       if [[ -n $was ]]; then (( at-- )); chain=$within only_refuses judge '' "${was%$'\n'}"; fi
       continue
@@ -4252,6 +4278,8 @@ judge() {
       or) skips=${within:+$within.}${words[1]}; continue ;;
       changed) deny "$changed_text" ;;
       unhooks) stays_hooked; continue ;;
+      body) bodies+=("$skips_hooks$exported_names"); continue ;;
+      bodied) each=${bodies[${#bodies[@]}-1]} skips_hooks=${each:0:1} exported_names=${each:1}; unset "bodies[${#bodies[@]}-1]"; continue ;;
       exports)
         for each in "${words[@]:1}"; do
           if [[ $each == - ]]; then exported_names=${exported_names//' * '/}; else export_name "${each#"$loose"}"; fi
