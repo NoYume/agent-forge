@@ -1928,8 +1928,8 @@ note_filled() {
       :export | :local | :declare | :readonly | :typeset) how=value; continue ;;
       value:[A-Za-z_]*=\(*) name=${each%%=*} name=${name%+} kind=[ ;;   # `declare -a B='(x)'`
       read:-*a[A-Za-z_]*) how=all name=${each#-*a} name=${name%%[^A-Za-z0-9_]*} ;;   # `read -raA`
-      read:-*[aA] | set:[-+]*A) how=all name=reply ;;
-      :*=* | :-* | :: | :command | :builtin | :noglob | [a-z]*) ;;
+      read:-*A* | read:-*a | set:[-+]*A) how=all name=reply ;;
+      :*=* | :-* | :: | :command | :builtin | :noglob | :nocorrect | :repeat | :[0-9\$]* | :do | :\{ | [a-z]*) ;;
       *) how=none name='' ;;
     esac
     [[ -z $name || ! $how$kind =~ ^all|\[$ ]] || fill_array "$name"
@@ -4537,7 +4537,7 @@ may_be_empty="[[:space:]]([\$\`]|\"\\\$(@|\\{@|\\{[A-Za-z0-9_]+\\[@))" moves='(c
 either='\$\{([A-Za-z0-9_]+(#[^{}]*\$|[^{}]*\$\{)|[^{}]*(\+|[]@*#?!$]:?[-=]|\[[1-9][0-9]*\]))|[A-Za-z0-9_]\+?=\(|(\$\(|`)([^()`]|\(([^()]|\([^()]*\))*\))+(echo|printf)[[:space:]<>]'"|$moves.*$may_be_empty|$may_be_empty.*$moves|(-C|cd|pushd|branch)([[:space:]<>]([^;&|]|[<>]&)*)?$may_be_empty"
 by_name='(declare|typeset|local)[[:space:]]+([-+][A-Za-z]+[[:space:]]+)*-[A-Za-z]*n[A-Za-z]*[[:space:]]'   # a name for another variable
 an_element='\$\{?(\(z\)|[=~^!])*[A-Za-z_][A-Za-z0-9_]*\[([^]@*]|[@*]\]([^}+]|$))'
-fills="[\$][{]?($shell_fills)([^A-Za-z0-9_]|\$)|"'(^|[^A-Za-z0-9_])(mapfile|readarray|set[[:space:]]+[-+][A-Za-z]*A|printf[[:space:]]+-v[[:space:]]*["'\'']?[A-Za-z_][A-Za-z0-9_]*\[|(read|unset)[[:space:]<>]'$'([^\n]*[[:space:]])?["\']?(-[A-Za-z]*[aA]|[A-Za-z_][A-Za-z0-9_]*\\[)|["\'][A-Za-z_][A-Za-z0-9_]*\\+?=\\()|=["\']\\('"|$by_name" a_slice='\$\{[A-Za-z0-9_]+:[[:space:]0-9$(-]'
+fills="[\$][{]?($shell_fills)([^A-Za-z0-9_]|\$)|"'(^|[^A-Za-z0-9_])(mapfile|readarray|set[[:space:]]+[-+][A-Za-z]*A|printf[[:space:]]+-v[[:space:]]*["'\'']?[A-Za-z_][A-Za-z0-9_]*\[|(read|unset)[[:space:]<>]'$'([^\n]*[[:space:]])?[$]?["\']?(-[A-Za-z{,]*[aA]|[A-Za-z_][A-Za-z0-9_]*\\[)|["\'][A-Za-z_][A-Za-z0-9_]*\\+?=\\()|=["\']\\('"|$by_name" a_slice='\$\{[A-Za-z0-9_]+:[[:space:]0-9$(-]'
 adds_to="$by_name"'|printf[[:space:]]+-v|[$]([{][~^]*(=|\([@A-Za-z]*[fsz])|[~^]*=)|(^|[^"])[$][{][A-Za-z0-9_]+\[@'
 # Each is looked for in the text as typed, and once more as a shell reads it: `re""ad` is a `read`.
 for reading in 1 2 3 4 5 6; do

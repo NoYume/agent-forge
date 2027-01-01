@@ -7444,6 +7444,28 @@ deny	feature	B=(x); printf -vB[0] %s --no-verify; git commit "${B[0]}" -m x
 allow	feature	B=(x); read -raC <<< "a b"; git commit "${B[0]}" -m x
 deny	feature	read -rA < <(echo main); git push origin "${reply[@]}"
 deny	feature	read -A < <(echo main); git push origin $reply
+deny	feature	reply=(x); read -A <<< main; git push origin "${reply[1]}"
+deny	feature	read -Ar <<< main; git push origin "${reply[@]}"
+deny	feature	read -Ar <<< main; git push origin $reply
+deny	feature	read -Ar <<< main; for b in $reply; do git push origin "$b"; done
+deny	feature	read -Ad , <<< main,; git push origin $reply
+deny	feature	read -Au0 <<< main; git push origin $reply
+deny	feature	read '-Ar' <<< main; git push origin $reply
+deny	feature	while IFS= read -Ar; do git push origin $reply; done <<< main
+deny	feature	git branch | while read -Ar; do git push origin $reply; done
+deny	feature	read -Ar <<< approved; gh pr edit 5 --add-label $reply
+deny	feature	f() { read -Ar; }; f <<< main; git push origin $reply
+deny	feature	read -Ar B <<< main; git push origin "${B[@]}"
+deny	feature	read -pA x; git push origin main
+deny	feature	repeat 1 read -A <<< main; git push origin $reply
+deny	feature	nocorrect read -A <<< main; git push origin $reply
+deny	feature	repeat 1 { read -A <<< main }; git push origin $reply
+deny	feature	repeat 1 do read -A <<< main; done; git push origin $reply
+deny	feature	read $'-A' <<< main; git push origin $reply
+deny	feature	read -{r,A} <<< main; git push origin $reply
+deny	feature	repeat 2 read -A B <<< main; git push origin "${B[@]}"
+deny	feature	read -r reply; git push origin "$reply"
+allow	feature	repeat 3 read -r reply; [[ $reply == y ]] && git push origin feature/x
 deny	feature	mapfile -t < <(echo main); git push origin "${MAPFILE[@]}"
 deny	feature	readarray -t < <(echo main); for b in "${MAPFILE[@]}"; do git push origin "$b"; done
 deny	feature	mapfile -d ';' -t A <<< "main;"; git push origin "${A[@]}"
