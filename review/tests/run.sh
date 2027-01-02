@@ -477,11 +477,13 @@ quick() { # quick <name> <want> <command>: the verdict, within 8 s
 # then that part runs. Each step is a line in the history, and review/long-commands makes a file of each case. Without the folder
 # nothing is written and the command stays refused.
 long_commands() {
-  local live=$tmp/live case ask long part named a evals push='Claude pushes only its own branches. Changes reach main through a PR: gh pr create --base dev.'
-  mkdir -p "$live/projects/p/s/subagents" "$live/hooks/long-commands"; cp "$guard" "$live/hooks/git-guard.sh"
+  local live=$tmp/owner/.claude wrapped=() case ask long part named a evals push='Claude pushes only its own branches. Changes reach main through a PR: gh pr create --base dev.'
+  mkdir -p "$live/projects/p/s/subagents" "$live/hooks" "$live/long-commands"; cp "$guard" "$live/hooks/git-guard.sh"
+  # On a Mac home-guard starts the hook, so that the guard can write only where the profile lets it.
+  [[ ! -x /usr/bin/sandbox-exec ]] || wrapped=(/usr/bin/sandbox-exec -D "HOME_DIR=$(cd "$tmp/owner" && pwd -P)" -f "$here/../home-guard.sb")
   ask() { # ask <call> <command> [agent]: what the installed guard says to it, in one word when it is about the length
     a=$(jq -n --arg c "$2" --arg i "$1" --arg a "${3:-}" --arg d "$tmp/feature" '{session_id: "s", tool_use_id: $i, tool_input: {command: $c}, cwd: $d} + if $a == "" then {} else {agent_id: $a} end' |
-      "$live/hooks/git-guard.sh" 2>>"$tmp/later_errors" | jq -r .hookSpecificOutput.permissionDecisionReason)
+      ${wrapped[@]+"${wrapped[@]}"} "$live/hooks/git-guard.sh" 2>>"$tmp/later_errors" | jq -r .hookSpecificOutput.permissionDecisionReason)
     case $a in *'run exactly this command once more'*) echo again ;; *'stays blocked'*) echo blocked ;; *'Split a command'*) echo split ;; '') echo runs ;; *) echo "$a" ;; esac
   }
   long="for f in a; do echo \$f; done; $(times 'echo "$(git log -1)"; ' 80)" part=$(times 'echo "$(git log -1)"; ' 70) named="$(times 'echo "$(git log -1)"; ' 65)git merge feature/y"
@@ -496,9 +498,9 @@ long_commands() {
   expect "a part that the guard can read and refuses" "$push" "$(ask 10 'git push origin main')"
   expect "one command that can't be broken down, for the second time" again "$(ask 11 "$long")"
   expect "the same for the third time" runs "$(ask 12 "$long")"
-  expect "the limit in the history" "more than 100 parts, or 5000 words" "$(jq -r .limit "$live/hooks/long-commands/history.jsonl" | sort -u)"
-  expect "the steps in the history" "split split again again ran blocked blocked again ran" "$(jq -r .answer "$live/hooks/long-commands/history.jsonl" | tr '\n' ' ' | sed 's/ $//')"
-  expect "the history is for its owner alone" "-rw-------" "$(ls -l "$live/hooks/long-commands/history.jsonl" | cut -c1-10)"
+  expect "the limit in the history" "more than 100 parts, or 5000 words" "$(jq -r .limit "$live/long-commands/history.jsonl" | sort -u)"
+  expect "the steps in the history" "split split again again ran blocked blocked again ran" "$(jq -r .answer "$live/long-commands/history.jsonl" | tr '\n' ' ' | sed 's/ $//')"
+  expect "the history is for its owner alone" "-rw-------" "$(ls -l "$live/long-commands/history.jsonl" | cut -c1-10)"
   # What the session ran, as Claude Code keeps it.
   jq -nc --arg long "$long" --arg part "$part" 'def call($i; $n; $x): {type: "assistant", message: {content: [{type: "tool_use", id: $i, name: $n, input: $x}]}};
     def result($i; $x): {type: "user", message: {content: [{type: "tool_result", tool_use_id: $i, content: $x}]}};
@@ -515,12 +517,13 @@ long_commands() {
     expect "the file of a case has: $case" yes "$(grep -qF -- "$case" <<<"$a" && echo yes)"
   done
   evals=$(times 'eval :; ' 101)
-  # Three times each, by an agent of its own. None of them runs. The first two aren't too long: the guard can't read them for
+  # Three times each, by an agent of its own. None of them runs. The first three aren't too long: the guard can't read them for
   # another reason, so they are refused as before and aren't in the history.
   while IFS= read -r case; do
     for a in 1 2 3; do ask "$a" "${case//;;;/$'\n'}" "$case"; done | grep -qx runs && a=runs || a=refused
     expect "never runs: $(tail -c 50 <<<"$case")" refused "$a"
   done <<EOF
+bash -c "git log 'x"
 git commit -n -m x;;;"
 (git commit -n -m x;;;git log
 ${part}git push origin HEAD:refs/heads/main
@@ -537,11 +540,11 @@ ${part}git branch -M main
 ${part}gh pr merge 5 --auto
 ${evals}git push origin HEAD:refs/heads/main
 EOF
-  expect "a command that the guard can't read for another reason isn't in the history" 0 "$(jq -r 'select(.command | length < 50).case' "$live/hooks/long-commands/history.jsonl" | grep -c .)"
-  rm -r "$live/hooks/long-commands"
+  expect "a command that the guard can't read for another reason isn't in the history" 0 "$(jq -r 'select(.command | length < 50).case' "$live/long-commands/history.jsonl" | grep -c .)"
+  rm -r "$live/long-commands"
   expect "a long command without a history" split "$(ask 1 "$long")"
   expect "its part without a history" split "$(ask 5 "$part")"
-  expect "no history is made" no "$([[ -e $live/hooks/long-commands ]] && echo yes || echo no)"
+  expect "no history is made" no "$([[ -e $live/long-commands ]] && echo yes || echo no)"
 }
 long_commands
 quick "a commit with a 200KB message is allowed" allow "git commit -m \"$(fill a 200000)\""
