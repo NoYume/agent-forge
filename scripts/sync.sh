@@ -99,6 +99,8 @@ work() {
   if [[ -w $CLAUDE/settings.json ]]; then
     update || rc=2
     keep_settings || { echo "agent-forge: settings.json could not be copied to ~/Backups/claude-settings."; rc=2; }
+    # For a while, until the owner decides what the guard does with a command that is too long for it. The script says more.
+    [[ ! -e $FORGE/review/long-commands ]] || out=$("$FORGE/review/long-commands" collect 2>&1) || echo "agent-forge: the history of long commands could not be written: $(tail -n 1 <<<"$out")"
   elif [[ -e $CLAUDE/settings.json && -w $CLAUDE/hooks ]]; then   # doctor.sh names a file that is gone
     echo "agent-forge: nothing was updated, because $CLAUDE/settings.json is locked. In your own terminal, chflags nouchg $CLAUDE/settings.json && chmod u+w $CLAUDE/settings.json undoes that."
     rc=2

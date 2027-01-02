@@ -186,7 +186,9 @@ take_answer() {
   [[ -z $errors ]] || printf '%s\n' "$errors" >&2
   case $answer in
     '') ;;
-    \{*) command cat <<<"$answer" || broken "cat is missing or ended with an error"; exit 0 ;;
+    \{*)
+      if [[ -n ${collects:-} && $answer == *"${could_not_read%%.*}"* ]]; then late=$answer; return 0; fi   # too_long answers it
+      command cat <<<"$answer" || broken "cat is missing or ended with an error"; exit 0 ;;
     *) printf '%s%s' "$answer" "$in_reading" >&3; exit 2 ;;   # from broken
   esac
 }
@@ -927,7 +929,6 @@ hook_switch='(HUSKY|HUSKY_SKIP_HOOKS|LEFTHOOK|LEFTHOOK_EXCLUDE|SKIP_SIMPLE_GIT_H
 # Whether the text $1 may name the folder of the hooks, also in a pattern (`.git/h*`).
 near_hooks() { [[ $1 == *hook* || $1 == *husk* || $1 == *.git/h* ]]; }
 takes_hooks='(^|[^[:alnum:]_.-])(cd|pushd|-C|rm|mv|chmod|unlink|trash|truncate|find)([[:space:]]|&>|[<>][&|]?)([^;&|]|[<>][&|]|&>)*(\.git/h|husk|\.git-?hooks|git-path hooks|hooks[Pp]ath\)|-dir\)/hooks|hooks\)?/+(pre|post|commit|prepare|applypatch|reference|sendemail|proc|push-to|fsmonitor|p4)-'
-too_long_for="$takes_hooks"')|(^|[^[:alnum:]_.-])(cd|pushd)[[:space:]]+[^[:space:];&|]*\.git/*([[:space:];&|)]|$)'   # behind a limit, where the word hooks alone isn't enough
 takes_hooks+='|hooks/*([[:space:];&|)]|$)|hooks?[][*?{},]|hooks\)?/+([^[:space:]/]*[][*?{]|\.))'
 # The programs that count under another name too, and the git commands that matter behind such a name or a variable.
 stand_in='(git|gh|curl|(ba|z|da|k|fi)?sh)' judged_command='(commit|am|cherry-pick|revert|push|send-pack|rebase|merge|pull)'
@@ -962,7 +963,8 @@ joins() { [[ $1 == *git* && $1 =~ merge|pull|-ref|branch ]] && finds "$1" "$join
 cleans_env() { [[ $1 == *env*git* ]] && finds "$1" "$clean_env" "$2"; }
 runs_behind_path() { [[ $1 == */* && $1 =~ [[:space:]]$judged_command ]] && finds "$1" "$behind_path" "$2"; }
 # For a command with more to judge than the hook's time allows.
-give_up() { local takes_hooks=$too_long_for; ! { may_name "$cmd" || calls_github "$typed"; } || deny "$could_not_read"; exit 0; }
+# give_up [limit]: too_long takes the limit out of the message and writes it down.
+give_up() { deny "$could_not_read (limit: ${1:-${FUNCNAME[1]:-}, line ${BASH_LINENO[0]}})"; }
 choice='\{[^{}]*,'   # so can a variable or {a,b} inside one: pu${X}h, pu{s,}h
 # A shell that gets a text of the command may run words that stand nowhere in it (`echo cHVzaA== | base64 -d | sh`).
 gets_text='(^|[^[:alnum:]_.-])((ba|z|da|k|fi)?sh|source|chmod|parallel|\.)([^[:alnum:]_.-]|$)'
@@ -4942,7 +4944,7 @@ answer_of() {
     (
       exec 2>&1   # an error of bash is a part of the answer, so that it shows only when somebody takes the answer
       trap '[[ $?$finished != 01 ]] || (printf "\001")' EXIT
-      judge "$text" || { [[ $? != 3 ]] || give_up; [[ $text != "$cmd" ]] || ! { names_one "$cmd" || writes_github; } || deny "$could_not_read"; }   # 3: too long
+      judge "$text" || { [[ $? != 3 ]] || give_up 'more than 100 parts, or 5000 words'; [[ $text != "$cmd" ]] || ! { names_one "$cmd" || writes_github; } || deny "$could_not_read"; }   # 3: too long
       (( linked || ! met )) || exit 5
       [[ $text == "$inlined" ]] || exit 6
       exit 0
@@ -4975,11 +4977,39 @@ for reading in 1 2 3 4 5 6 7; do
     { [[ $cmd == *[\$\`]* ]] && { tr '\n' ' ' <<<"$cmd" | grep -Eq "$either" || { [[ $bare != "$cmd" ]] && tr '\n' ' ' <<<"$bare" | grep -Eq "$either"; }; }; } || continue
   eval "exec $((reading + 3))< <(answer_of)"; readings[reading+3]=$!   # 3 is taken
 done
-late=''
+# too_long: what a command gets that is too long for the guard. It is refused first. When the same session comes within half an hour
+# with the same command or a shorter one, which counts as a part of it, that is refused once more, and then it runs, unless it names
+# something that only the owner may do. Each step is a line in the history, in a folder beside the installed guard. Without that
+# folder, and when nothing can be written there, the command stays refused. This is for a while: review/long-commands shows the
+# cases, and its header says more.
+too_long() {
+  local folder=${BASH_SOURCE[0]%/*}/long-commands step owners='' limit='7 seconds'
+  [[ $late == 1 ]] || { limit=${late#*(limit: }; limit=${limit%%)*}; [[ $limit != "$late" && $limit != *'{'* ]] || limit=''; }
+  [[ -d $folder && -w $folder ]] || deny "$could_not_read"
+  ! grep -Eqi -- "$owner_only" <<<"$anywhere" || owners=1
+  step=$({ jq -c . <<<"$input"; [[ ! -e $folder/history.jsonl ]] || tail -n 300 "$folder/history.jsonl"; } | jq -Rnc --arg owners "$owners" --arg limit "$limit" '
+    (input | fromjson) as $i | $i.tool_input.command as $c
+    | [inputs | fromjson? | select(.session == $i.session_id and .agent == $i.agent_id and .at > now - 1800)] as $old
+    | ([$old[] | select(.command == $c)] | last) as $same | ([$old[] | select((.command | length) > ($c | length))] | last) as $longer
+    | {answer: (if ($same or $longer | not) then "split" elif $owners != "" then "blocked" elif $same and $same.answer != "split" then "ran" else "again" end),
+       at: (now | floor), case: (($same // $longer).case // $i.tool_use_id // (now | tostring)), call: $i.tool_use_id, session: $i.session_id, agent: $i.agent_id,
+       folder: $i.cwd, limit: $limit, command: $c}')
+  [[ $step == '{"answer":"'* ]] && (umask 077; printf '%s\n' "$step" >>"$folder/history.jsonl") || deny "$could_not_read"
+  case $step in
+    '{"answer":"ran"'*) exit 0 ;;
+    '{"answer":"again"'*) deny "This is still too long for the guard. Break it down if you can: run each part on its own, and put long text in a file with the Write tool. If that isn't possible, run exactly this command once more: then it runs, and the owner reads about it later." ;;
+    '{"answer":"blocked"'*) deny "This is still too long for the guard, and it names something that only the owner may do. So it stays blocked. Break it down, or give the command to the user." ;;
+    *) deny "$could_not_read" ;;
+  esac
+}
+# What only the owner may do, as words anywhere in the text. This is wide on purpose, because nothing else has read such a command.
+owner_only='approved|needs-review|awaiting-owner|sign-?off|touchid|agent-automerge|AGENT_[A-Z]|no-verify|hook|husk|SKIP|OVERCOMMIT|--admin|(^|[^a-z])merge|ruleset|protection'
+owner_only+='|environments|secret|keychain|password|reaction|actions/|artifact|autolink|(^|[^a-z])workflow|(^|[^[:alnum:]_/.-])(origin/|heads/)?(main|master|dev)([^[:alnum:]_/(.-]|$)'
+late='' collects=1
 for each in "${!readings[@]}"; do   # the first refusal counts, also one behind a reading that is still at work when the time is up
   take_answer "$each" $(( SECONDS < 7 ? 7 - SECONDS : 1 )) || { late=1; kill "${readings[@]}" 2>/dev/null; }
 done
-[[ -z $late ]] || give_up
+[[ -z $late ]] || too_long
 exit 0
 }
 { # When bash 3.2 can't start a process here, it leaves the whole command around it, which is this brace.

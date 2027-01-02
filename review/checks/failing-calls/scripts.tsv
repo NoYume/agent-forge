@@ -37,6 +37,7 @@ review/agent-repo-setup	run-setup-cases	-	141
 review/gate-replay	run-gate-flow	-	51
 review/git-guard.sh	-	-	-	the guard comparison looks at it, and its own tests cover a tool that fails
 review/home-guard	-	-	-	it calls none of the five programs
+review/long-commands	-	-	-	it calls none of the five programs
 review/refs-guard	-	-	-	it runs in dash, and the check works through bash
 review/review-replay	run-replay	-	210
 review/review-tally	run-tally	-	45

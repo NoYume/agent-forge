@@ -473,6 +473,51 @@ quick() { # quick <name> <want> <command>: the verdict, within 8 s
   expect "$1" "$2" "$got"
   n=$((n + 1)); (( elapsed <= 8 )) || { fail=$((fail + 1)); printf 'FAIL  %s: took %ss\n' "$1" "$elapsed"; }
 }
+# A command that is too long for the guard, in a folder that has the history: refused, the part that is still too long once more, and
+# then that part runs. Each step is a line in the history, and review/long-commands makes a file of each case. Without the folder
+# nothing is written and the command stays refused.
+long_commands() {
+  local live=$tmp/live case ask long part named a push='Claude pushes only its own branches. Changes reach main through a PR: gh pr create --base dev.'
+  mkdir -p "$live/projects/p/s/subagents" "$live/hooks/long-commands"; cp "$guard" "$live/hooks/git-guard.sh"
+  ask() { # ask <call> <command> [agent]: what the installed guard says to it, in one word
+    a=$(jq -n --arg c "$2" --arg i "$1" --arg a "${3:-}" --arg d "$tmp/feature" '{session_id: "s", tool_use_id: $i, tool_input: {command: $c}, cwd: $d} + if $a == "" then {} else {agent_id: $a} end' |
+      "$live/hooks/git-guard.sh" 2>>"$tmp/later_errors" | jq -r .hookSpecificOutput.permissionDecisionReason)
+    case $a in *'run exactly this command once more'*) echo again ;; *'stays blocked'*) echo blocked ;; *'Split a command'*) echo split ;; '') echo runs ;; *) echo "$a" ;; esac
+  }
+  long="for f in a; do echo \$f; done; $(times 'echo "$(git log -1)"; ' 80)" part=$(times 'echo "$(git log -1)"; ' 70) named="$(times 'echo "$(git log -1)"; ' 65)echo approved"
+  expect "a long command" split "$(ask 1 "$long")"
+  expect "a part that is short enough" runs "$(ask 3 'for f in a; do echo $f; done')"
+  expect "the long command of another agent" split "$(ask 4 "$part" other)"
+  expect "a part that is too long" again "$(ask 5 "$part")"
+  expect "another part that is too long" again "$(ask 6 "$(times 'echo "$(git log -1)"; ' 60)")"
+  expect "the part once more" runs "$(ask 7 "$part")"
+  expect "a part that names what only the owner may do" blocked "$(ask 8 "$named")"
+  expect "that part once more" blocked "$(ask 9 "$named")"
+  expect "a part that the guard can read and refuses" "$push" "$(ask 10 'git push origin main')"
+  expect "one command that can't be broken down, for the second time" again "$(ask 11 "$long")"
+  expect "the same for the third time" runs "$(ask 12 "$long")"
+  expect "the limit in the history" "more than 100 parts, or 5000 words" "$(jq -r .limit "$live/hooks/long-commands/history.jsonl" | sort -u)"
+  expect "the steps in the history" "split split again again ran blocked blocked again ran" "$(jq -r .answer "$live/hooks/long-commands/history.jsonl" | tr '\n' ' ' | sed 's/ $//')"
+  expect "the history is for its owner alone" "-rw-------" "$(ls -l "$live/hooks/long-commands/history.jsonl" | cut -c1-10)"
+  # What the session ran, as Claude Code keeps it.
+  jq -nc --arg long "$long" --arg part "$part" 'def call($i; $n; $x): {type: "assistant", message: {content: [{type: "tool_use", id: $i, name: $n, input: $x}]}};
+    def result($i; $x): {type: "user", message: {content: [{type: "tool_result", tool_use_id: $i, content: $x}]}};
+    call("1"; "Bash"; {command: $long}), result("1"; "refused"), call("2b"; "Write"; {file_path: "/x/steps.sh", content: "echo steps"}), result("2b"; "written"),
+    call("3"; "Bash"; {command: "echo a part"}), result("3"; "a part"), call("5"; "Bash"; {command: $part}), result("5"; "refused"),
+    call("7"; "Bash"; {command: $part}), result("7"; [{type: "text", text: "the end of it"}])' >"$live/projects/p/s.jsonl"
+  CLAUDE_DIR=$live python3 "$here/../long-commands" collect --now || fail=$((fail + 1))
+  a=$(CLAUDE_DIR=$live python3 "$here/../long-commands")
+  expect "the list of the cases" "ran without block, stayed blocked;broken down;" "$(sed -nE 's/^ +[0-9]+ .*   //p' <<<"$a" | tr '\n' ';')"
+  a=$(CLAUDE_DIR=$live python3 "$here/../long-commands" show 1)
+  for case in "## 1. Long command" "The limit it hit: more than 100 parts" "## 2. Broken down" "Write /x/steps.sh" "echo steps" "echo a part" "## 3. Ran without block" "the end of it"; do
+    expect "the file of a case has: $case" yes "$(grep -qF -- "$case" <<<"$a" && echo yes)"
+  done
+  rm -r "$live/hooks/long-commands"
+  expect "a long command without a history" split "$(ask 1 "$long")"
+  expect "its part without a history" split "$(ask 5 "$part")"
+  expect "no history is made" no "$([[ -e $live/hooks/long-commands ]] && echo yes || echo no)"
+}
+long_commands
 quick "a commit with a 200KB message is allowed" allow "git commit -m \"$(fill a 200000)\""
 quick "a commit before 100KB of other lines is allowed" allow "git commit -m x
 $(times "echo a line of text
@@ -625,9 +670,9 @@ repo webhooks feature/x commit
 from=$tmp/webhooks quick "a first push behind a loop with an rm of 101 files, in a folder called webhooks" allow "for f in $(times 'a ' 101); do rm -f \"\$f\"; done; gh repo create o/r --source=. --push"
 quick "the last of 102 first pushes in a loop, from main" deny "for d in $(times '. ' 101) ../main; do gh repo create o/r --source=\"\$d\" --push; done"
 quick "a first push from main behind 101 in a function" deny "f() { gh repo create o/r --source=\"\$1\" --push; }; $(times 'f .; ' 101) f ../main"
-# A command that is too long and only names a folder called hooks passes, unless it may take a hook away.
-quick "40 commits looked up, and a find in a folder called hooks" allow "$(times 'x=$(git log -1 --format=%h a); ' 40) find src/hooks -type f"
-quick "40 folders with an rm in each, and a cd into one called hooks" allow "$(times '(cd p && rm -rf dist); ' 40) cd src/hooks && ls"
+# A command that is too long is refused, also a harmless one. long_commands above tests what follows.
+quick "40 commits looked up, and a find in a folder called hooks" deny "$(times 'x=$(git log -1 --format=%h a); ' 40) find src/hooks -type f"
+quick "40 folders with an rm in each, and a cd into one called hooks" deny "$(times '(cd p && rm -rf dist); ' 40) cd src/hooks && ls"
 quick "40 folders with an rm in each, and a hook removed" deny "$(times '(cd p && rm -rf dist); ' 40) rm .git/hooks/pre-commit"
 # Nor does it take much of the time. This copy of the guard writes a line for each word that it looks up, and the count of them is the
 # same on a slow machine.
@@ -645,7 +690,7 @@ unset LOOKED_UP
 quick "a loop that sets a variable from a command 200 times" allow "for f in $(times 'a ' 200); do c=\$(wc -l <\"\$f\"); echo \"\$f \$c\"; done; git commit -m x"
 quick "120 looks for folders called hooks" allow "$(times 'find . -name hooks; ' 120) git push origin feature/x"
 quick "a loop that makes 60 repos with two commits in each" allow "for i in $(seq 60 | tr '\n' ' '); do git init -q n\$i; git -C n\$i commit -m x; git -C n\$i commit -m y; done"
-quick "a loop over 4900 files without git" allow "for f in $(times 'a ' 4900); do x=\$f; y=\$x; done"
+quick "a loop over 4900 files without git" deny "for f in $(times 'a ' 4900); do x=\$f; y=\$x; done"
 quick "three loops of 8 in each other" allow "$(for v in a b c; do printf 'for %s in 1 2 3 4 5 6 7 8; do ' $v; done) git push origin \$a/\$b/\$c; done; done; done"
 quick "250 lines that start with a variable" allow "$(times $'$x a\n' 250) git commit -m x"
 quick "2000 lines that start with a variable" deny "$(times $'$x a\n' 2000) git push origin main"
@@ -762,12 +807,12 @@ has_text "an open quote: the reason says it could not read the command" "$r" "co
 r=$(reason_of "$(times 'git status; ' 120) gh pr edit 5 --add-label bug")
 has_text "120 commands in front of a call of gh: the reason says to split them" "$r" "Split a command that holds more than 100 others" yes
 smoke=$(for (( i = 0; i < 40; i++ )); do printf '[ "$(curl -s -H "Authorization: $T" localhost:3000/a%s)" = ok ] || exit 1\n' "$i"; done)
-expect "40 smoke tests of a local server are allowed" allow "$(verdict "$smoke")"
+expect "40 smoke tests of a local server are too long as well" deny "$(verdict "$smoke")"
 expect "the same in front of a call to GitHub" deny "$(verdict "$smoke"$'\n''curl -X DELETE "$API/repos/o/r/git/refs/heads/main"')"
 # The address of that server in a variable. It counts only when the rest of the text has the name of that variable behind a `$`.
 smoke() { for (( i = 0; i < 40; i++ )); do printf '[ "$(curl -s "%s/a%s")" = ok ] || exit 1\n' "$1" "$i"; done; }
 smoke=$(smoke '$BASE')
-expect "40 smoke tests with the server in a variable" "allow allow" "$(verdict "BASE=http://localhost:3000"$'\n'"$smoke") $(verdict "export BASE='http://127.0.0.1:3000'; $(smoke '${BASE}')")"
+expect "40 smoke tests with the server in a variable" "deny deny" "$(verdict "BASE=http://localhost:3000"$'\n'"$smoke") $(verdict "export BASE='http://127.0.0.1:3000'; $(smoke '${BASE}')")"
 for each in 'BASE=$1' 'BASE=http://localhost:$P' 'BASE=http://localhost:3000; read -r BASE <x' 'BASE=http://localhost:3000; BASE=$1' 'BASE=http://localhost.example.com' 'BASE=http://localhost:3000@x.example.com' 'B=http://localhost:3000'; do
   expect "the same behind $each" deny "$(verdict "$each"$'\n'"$smoke")"
 done

@@ -1,0 +1,38 @@
+# Commands that are too long for the guard
+
+Short design for a trial in `review/git-guard.sh`. It lasts until its history shows what the guard should do with such a command. Then it comes out again.
+
+## Why
+
+`review/git-guard.sh` has limits, so that it answers before its hook times out: about 100 commands in one, 5000 words, 7 seconds. Until now it refused a command behind a limit when the text named something it looks for, and let the others pass unread. In a comparison of 39,653 past commands, 27 reached a limit. 17 of them were refused and 10 passed unread.
+
+Daniel wants to decide from real cases whether the guard should read more, refuse or let pass. For that he needs to see what the long commands were, how the agent broke them down, and which ones couldn't be broken down.
+
+## What happens
+
+1. The guard refuses each command that is too long and tells the agent to split it or to put long text in a file.
+2. The same session comes within half an hour with the same command, or with a shorter one that is still too long. The guard refuses it once more. It asks the agent to make it smaller, and to run exactly this command again if that isn't possible.
+3. The same command comes again. It runs, and the history says so.
+
+A command that names something only the owner may do, such as the `approved` label or `main`, never gets to step 3. It stays blocked, it is in the history too, and the agent gives it to the user. The guard looks for the words of these things and hasn't read the command, so the list is wide and stops harmless commands too.
+
+## Approaches
+
+- **Block, break down, then allow and write it down.** Daniel picked this one. The work goes on, and each case is there to read.
+- **Always refuse.** Nothing runs unread, but a command that can't be split is stuck, and nobody learns how often that happens.
+- **Read more of a long command.** It was tried before. Each of three reviews found a serious fault in it.
+
+## The parts
+
+- `too_long` in `review/git-guard.sh` decides and writes a line for each step to `~/.claude/hooks/long-commands/history.jsonl`. `review/home-guard` lets no command of a session write there. When the folder is missing or the line can't be written, the command stays refused. So the tests and CI write nothing.
+- `review/long-commands collect` makes a readable file of each case: the long command and its limit, what the agent ran instead, and the command that ran without the block with its result. `scripts/sync.sh` calls it at session start, because Claude Code deletes a session's record after 30 days.
+- `review/long-commands` lists the cases, and `review/long-commands show <number>` prints one.
+
+The commands can hold private text. They stay on the Mac and never go into the repo.
+
+## Taking it out
+
+1. Decide from the cases what `give_up` in `review/git-guard.sh` does with a command that is too long.
+2. In `review/git-guard.sh`, delete `too_long` and `owner_only`, the line with `collects` in `take_answer`, and `collects=1`. In the last line of `guard`, call `give_up` again.
+3. Delete `review/long-commands`, its call in `scripts/sync.sh`, its line in `review/checks/failing-calls/scripts.tsv`, its name in `.github/workflows/ci.yml`, `long_commands` in `review/tests/run.sh` and the section in `docs/claude-code-setup.md`. If harmless long commands pass again, the PR of this trial shows which tests have to expect that.
+4. Daniel deletes `~/.claude/hooks/long-commands` when he no longer needs the history.
