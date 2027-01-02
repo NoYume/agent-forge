@@ -8127,6 +8127,17 @@ allow	feature	chmod -x scripts/hooks.sh
 allow	feature	cd "$(mktemp -d)" && git init -q && rm -rf .git/hooks && git status
 allow	feature	rm "$w/.git/hooks/pre-commit"
 allow	feature	git commit -m "docs: rm .git/hooks/pre-commit takes the hook away"
+deny	feature	rm>/dev/null .husky/pre-commit
+deny	feature	mv>log .husky/pre-commit off
+deny	feature	rm&>/dev/null .husky/pre-push
+deny	feature	rm</dev/null .husky/pre-commit
+deny	feature	rm -f &>/dev/null .husky/pre-commit
+deny	feature	rm >|log .husky/pre-commit
+deny	feature	cd>/dev/null .husky && rm pre-commit
+deny	feature	find>log .husky -delete
+allow	feature	rm>log a; cat .husky/pre-commit
+allow	feature	rm -f a &>/dev/null; cat .husky/pre-commit
+allow	feature	rm>log a & ls .git/hooks
 deny	feature	true && HUSKY=0 git merge feature/y
 deny	feature	(export SKIP=eslint; git commit -m x)
 allow	feature	(export HUSKY=0; bun install); git commit -m x
