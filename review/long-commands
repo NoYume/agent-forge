@@ -103,8 +103,8 @@ def write_case(steps, path):
         text += [f'{each.get("name")} {given.get("file_path", "")}{mark}\n', block(str(given.get('command') or given.get('content') or json.dumps(given)))]
     if len(between) > MOST:
         text += [f'The agent made {len(between) - MOST} more calls after these. They are in the record of the session.\n']
-    if not between and start < len(ids):
-        text += ['Nothing else. The agent ran the same command again.\n']
+    if not between and ids:
+        text += ['Nothing. ' + ('The agent ran the same command again' if len(steps) > 1 else 'The agent ran no other command') + '.\n']
     elif not between:   # the session's record is gone or has another form: the guard's own lines are left
         text += [block(step.get('command', '')) for step in steps[1:] if step.get('command') not in final] or ['The session has no record of it.\n']
     for step in final.values():
