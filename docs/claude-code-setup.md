@@ -777,6 +777,21 @@ cd ~/.claude && jq '.env.GIT_CONFIG_COUNT = "0"' settings.json > settings.new &&
 
 It lasts until a PR has taken the variables out and `~/agent-forge/scripts/settings.sh push --force` has run in the user's own terminal. Until then it counts as a change outside agent-forge: no other change of the settings goes live, and each session start says so. When only `GIT_CONFIG_COUNT` is removed, the next session start puts it back.
 
+### A command that is too long for the guard
+
+The guard reads about 100 commands in one, 5000 words and 7 seconds long. It refuses a command behind one of these limits and tells the agent to split it, or to put long text in a file with the Write tool. When the agent comes back within half an hour with the same command or a shorter one that is still too long, the guard refuses it once more. After that, exactly this command runs without the guard having read it. A command that names something only the user does, such as the `approved` label or `main`, stays blocked, and the agent gives it to the user.
+
+This is a trial. It collects cases until the user decides what the guard should do with long commands. [The design](superpowers/specs/2027-01-01-long-commands-design.md) says why, and how to take the trial out again.
+
+The user reads the cases in a terminal:
+
+```bash
+~/agent-forge/review/long-commands           # the list, with the cases that were broken down at the end
+~/agent-forge/review/long-commands show 1    # the long command, what the agent ran instead, and what ran without the block
+```
+
+A case shows up at the first session start that is at least an hour after its last step. The history is in `~/.claude/hooks/long-commands/`, where no command of a session can write. It holds commands in full, so keep it out of repos and PRs.
+
 ### What a command can't damage
 
 `review/home-guard` protects the settings, the plugins and the backups from accidents, such as a script with the wrong `HOME`, a failed `cd` or an empty variable. A trial script once emptied the settings that way. `CLAUDE_CODE_SHELL_PREFIX` in the `env` block of `settings/claude.json` names it, and Claude Code then starts every Bash call, most hooks, the status line and the stdio MCP servers through it. On a Mac it runs them in macOS's sandbox with the profile `review/home-guard.sb`. Other systems have no such sandbox, and the command runs as it is.

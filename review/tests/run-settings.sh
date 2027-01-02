@@ -649,6 +649,7 @@ start; is "settings that can't be written: no update" "$old" "$(git -C "$forge" 
 is "settings that can't be written: the message" "2 agent-forge: nothing was updated, because $live is locked. In your own terminal, chflags nouchg $live && chmod u+w $live undoes that." "$rc $out"
 mv "$live" "$c/away"; start; is "no settings: the start names no lock" "" "$(grep 'is locked' <<<"$out")"; has "no settings: it says what is wrong" "$live must be a regular file" "$out"; mv "$c/away" "$live"
 is "settings that can't be written: no copy of them" "" "$(ls "$c/home/Backups/claude-settings" 2>/dev/null)"
+
 chmod 644 "$live"; start; is "settings that can be written: the update" "$new" "$(git -C "$forge" rev-parse HEAD)"
 is "the update is reported" "0 agent-forge updated: 1 new commit(s) on dev are live from this session." "$rc $out"
 live_is "the update reaches the settings" '"blue"' .theme
@@ -886,6 +887,13 @@ is "the hooks that run without the wrapper" '["~/agent-forge/review/settings-gua
   "$(jq -c '[.hooks[][].hooks[] | select(.args) | select(.command == "/bin/bash" and .args[0] == "-c") | .args[1]] | sort' "$root/settings/claude.json")"
 is "each hook of agent-forge is a file that runs" "" "$(jq -r '.hooks[][].hooks[] | .command, .args[]?' "$root/settings/claude.json" | grep -oE '^~/agent-forge/[^ ]+' | sort -u | while read -r f; do [[ -x $root/${f#*/agent-forge/} ]] || echo "$f"; done)"
 is "a settings-guard that fails keeps the session's settings" '["user_settings","block"]' "$(jq -c '.hooks.ConfigChange[0] | [.matcher, .hooks[0].onFailure]' "$root/settings/claude.json")"
+
+# The history of the commands that were too long for the guard, with a stand-in that says how it was called.
+world long; printf '#!/bin/bash\necho "$*" >>"$HOME/collected"\n' >"$forge/review/long-commands"; chmod 755 "$forge/review/long-commands"
+git -C "$forge" add review/long-commands; commit_here 2; go scripts/link.sh
+start; is "a session start collects the long commands" collect "$(cat "$c/home/collected" 2>&1)"
+printf '#!/bin/bash\necho one; echo two; exit 1\n' >"$forge/review/long-commands"; commit_here 3
+start; has "collecting them fails" "agent-forge: the history of long commands could not be written: two" "$out"
 
 echo "$((n - fail)) of $n settings checks pass"
 finished=1

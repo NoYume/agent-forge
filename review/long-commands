@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""The commands that were too long for the guard, and what became of them. For a while, until the owner decides what the guard does
+with such a command: docs/superpowers/specs/2027-01-01-long-commands-design.md says why, and how to take it out again.
+
+  long-commands                  the list, newest case first
+  long-commands show <number>    one case: the long command, what the agent ran instead, and the part that ran without the block
+  long-commands collect [--now]  makes a file of each case whose last step is an hour old. scripts/sync.sh does this at session
+                                 start, because Claude Code deletes a session's record after 30 days. --now doesn't wait
+
+git-guard.sh writes history.jsonl, one line for each step. Both it and the files of the cases are in ~/.claude/hooks/long-commands,
+where home-guard lets no command of a session write. They hold commands in full, so they stay on this Mac."""
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+CLAUDE = Path(os.environ.get('CLAUDE_DIR') or Path.home() / '.claude')
+FOLDER = CLAUDE / 'hooks' / 'long-commands'
+CASES = FOLDER / 'cases'
+ENDS = {'ran': 'ran without block', 'blocked': 'stayed blocked'}   # a case without either was broken down
+MOST = 12   # calls of the agent that a case shows
+
+
+def lines(path):
+    """Each line of a file that holds an object in JSON."""
+    try:
+        with open(path, errors='replace') as file:
+            for line in file:
+                try:
+                    found = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(found, dict):
+                    yield found
+    except OSError:
+        return
+
+
+def history():
+    """The steps of each case, oldest case first."""
+    cases = {}
+    for step in lines(FOLDER / 'history.jsonl'):
+        cases.setdefault(step.get('case'), []).append(step)
+    return list(cases.values())
+
+
+def record(session, call):
+    """The calls of the session or the subagent that made this call, in order, and the result of each."""
+    for path in sorted((CLAUDE / 'projects').glob(f'*/{session}.jsonl')) + sorted((CLAUDE / 'projects').glob(f'*/{session}/subagents/*.jsonl')):
+        calls, results = [], {}
+        for line in lines(path):
+            message = line.get('message')
+            content = message.get('content') if isinstance(message, dict) else None
+            for part in content if isinstance(content, list) else []:
+                if isinstance(part, dict) and part.get('type') == 'tool_use':
+                    calls.append(part)
+                elif isinstance(part, dict) and part.get('type') == 'tool_result':
+                    text = part.get('content')
+                    if isinstance(text, list):
+                        text = '\n'.join(str(each.get('text', '')) for each in text if isinstance(each, dict))
+                    results[part.get('tool_use_id')] = str(text or '')
+        if any(each.get('id') == call for each in calls):
+            return calls, results
+    return [], {}
+
+
+def block(text):
+    """The text as a block that no ``` in it ends."""
+    fence = '```'
+    while fence in text:
+        fence += '`'
+    return f'{fence}\n{text}\n{fence}\n'
+
+
+def write_case(steps, path):
+    first = steps[0]
+    final = {step.get('command'): step for step in steps if step.get('answer') in ENDS}   # each command once, with its last answer
+    end_of = ', '.join(text for answer, text in ENDS.items() if any(step['answer'] == answer for step in final.values())) or 'broken down'
+    calls, results = record(first.get('session'), first.get('call'))
+    ids = [each.get('id') for each in calls]
+    start = ids.index(first['call']) + 1 if first.get('call') in ids else len(ids)
+    refused = {step.get('call') for step in steps}
+    text = [f'{when(first)}   {Path(first.get("folder") or "?").name}   {end_of}\n',
+            f'Folder: {first.get("folder")}. Session: {first.get("session")}.\n', '## 1. Long command\n', f'{len(first.get("command", ""))} characters. The limit it hit: {first.get("limit") or "not known"}.\n', block(first.get('command', '')), '## 2. Broken down\n']
+    between = [each for each in calls[start:start + MOST] if (each.get('input') or {}).get('command') not in final]
+    for each in between:
+        given = each.get('input') or {}
+        mark = ', too long again' if each.get('id') in refused else ''
+        text += [f'{each.get("name")} {given.get("file_path", "")}{mark}\n', block(str(given.get('command') or given.get('content') or json.dumps(given)))]
+    if not between:   # the session's record is gone or has another form: the guard's own lines are left
+        text += [block(step.get('command', '')) for step in steps[1:] if step.get('command') not in final] or ['The session has no record of it.\n']
+    for step in final.values():
+        ran = step['answer'] == 'ran'
+        text += ['## 3. Ran without block\n' if ran else '## 3. Stayed blocked, because it names something that only the owner may do\n', block(step.get('command', ''))]
+        text += ['Its result:\n', block(results.get(step.get('call'), 'not in the record of the session')[-4000:])] if ran else []
+    path.write_text('\n'.join(text))
+
+
+def when(step):
+    return time.strftime('%Y-%m-%d %H:%M', time.localtime(step.get('at', 0)))
+
+
+def collect(wait):
+    os.umask(0o077)
+    CASES.mkdir(parents=True, exist_ok=True)   # from here on the guard beside it writes its history
+    for steps in history():
+        path = CASES / f'{int(steps[0].get("at", 0))}-{"".join(c for c in str(steps[0].get("case")) if c.isalnum())[-12:]}.md'
+        if not path.exists() and steps[-1].get('at', 0) <= time.time() - wait:
+            write_case(steps, path)
+
+
+def main(words):
+    if words[:1] == ['collect'] and words[1:] in ([], ['--now']):
+        collect(0 if words[1:] else 3600)
+        return 0
+    files = sorted(CASES.glob('*.md'), reverse=True)
+    # Those that broke a command down without help come last: the others are what there is to decide about.
+    files.sort(key=lambda path: path.open().readline().rstrip().endswith('broken down'))
+    if not words:
+        for number, path in enumerate(files, 1):
+            print(f'{number:3}  {path.open().readline().rstrip()}')
+        print(f'{len(files)} cases' + (', "long-commands show <number>" prints one.' if files else ' so far.'))
+        return 0
+    if len(words) == 2 and words[0] == 'show' and words[1].isdigit() and 0 < int(words[1]) <= len(files):
+        print(files[int(words[1]) - 1].read_text())
+        return 0
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
