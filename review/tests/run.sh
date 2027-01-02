@@ -519,10 +519,22 @@ long_commands() {
     call("3"; "Bash"; {command: "echo a part"}), result("3"; "a part"), call("5"; "Bash"; {command: $part}), result("5"; "refused"),
     call("7"; "Bash"; {command: $part}), result("7"; [{type: "text", text: "the end of it"}]),
     call("12"; "Bash"; {command: $long}), result("12"; "HALF"), call("13"; "Bash"; {command: "echo much later"})' | sed 's/HALF/half \\ud83d, a \\u001b[2J and a \\u202e/' >"$live/projects/p/s.jsonl"
+  # Another agent, whose long command stays blocked. Then it runs 14 parts of it.
+  ask b1 "$named" blocked >/dev/null; expect "the long command of a third agent" blocked "$(ask b2 "$named" blocked)"
+  jq -nc --arg named "$named" 'def call($i; $c): {type: "assistant", message: {content: [{type: "tool_use", id: $i, name: "Bash", input: {command: $c}}]}};
+    call("b1"; $named), call("b2"; $named), (range(1; 15) | call("p\(.)"; "echo part \(.) of it"))' >"$live/projects/p/s/subagents/agent-blocked.jsonl"
+  # One that only comes again with the same command.
+  for a in c1 c2 c3; do ask $a "$part" same >/dev/null; done
+  jq -nc --arg part "$part" '("c1", "c2", "c3") | {type: "assistant", message: {content: [{type: "tool_use", id: ., name: "Bash", input: {command: $part}}]}}' >"$live/projects/p/s/subagents/agent-same.jsonl"
+  echo '{"answer":"split","at":1,"case":"x","call":[],"session":"s","agent":null,"folder":"/","command":"a line with something else in the place of the call than the guard writes"}' >>"$live/long-commands/history.jsonl"
   CLAUDE_DIR=$live python3 "$here/../long-commands" collect --now || fail=$((fail + 1))
+  a=$(cat "$live"/hooks/long-commands/*-b1.md)
+  expect "the file of a case that stayed blocked has the parts after it" "yes yes no" "$(for case in "echo part 1 of it" "2 more calls after these" "echo part 13 of it"; do grep -qF "$case" <<<"$a" && echo yes || echo no; done | tr '\n' ' ' | sed 's/ $//')"
+  expect "the file of a case without parts says so" yes "$(grep -qF "The agent ran the same command again" "$live"/hooks/long-commands/*-c1.md && echo yes)"
   a=$(CLAUDE_DIR=$live python3 "$here/../long-commands")
-  expect "the list of the cases" "ran without block, stayed blocked;broken down or given up;" "$(sed -nE 's/^ +[0-9]+ .*   //p' <<<"$a" | tr '\n' ';')"
-  a=$(CLAUDE_DIR=$live python3 "$here/../long-commands" show 1)
+  expect "the list of the cases" "ran without block;stayed blocked;ran without block, stayed blocked;broken down or given up;" "$(sed -nE 's/^ +[0-9]+ .*   //p' <<<"$a" | tr '\n' ';')"
+  a=$(cat "$live"/hooks/long-commands/*-1.md)
+  expect "show prints the file of a case" "$(cat "$(ls -r "$live"/hooks/long-commands/*.md | head -1)")" "$(CLAUDE_DIR=$live python3 "$here/../long-commands" show 1)"
   expect "the file of a case ends with it" no "$(grep -qF "much later" <<<"$a" && echo yes || echo no)"
   for case in "## 1. Long command" "The limit it hit: more than 100 parts" "## 2. Broken down" "Write /x/steps.sh" "echo steps" "echo a part" "## 3. Ran without block" "the end of it" 'half \ud83d, a \x1b[2J and a \u202e'; do
     expect "the file of a case has: $case" yes "$(grep -qF -- "$case" <<<"$a" && echo yes)"
