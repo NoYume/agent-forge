@@ -779,14 +779,14 @@ It lasts until a PR has taken the variables out and `~/agent-forge/scripts/setti
 
 ### A command that is too long for the guard
 
-The guard reads about 100 commands in one, 5000 words and 7 seconds long. It refuses a command behind one of these limits and tells the agent to split it, or to put long text in a file with the Write tool. When the agent comes back within half an hour with the same command or a shorter one that is still too long, the guard refuses it once more. After that, exactly this command runs without the guard having read it. A command with words of a commit, a push, a merge, a git hook or a call to GitHub stays blocked, because the guard can't tell whether it does something that only the user may do. The agent breaks it down or gives it to the user.
+The guard reads about 100 commands in one, 5000 words and 7 seconds long. It refuses a command behind one of these limits and tells the agent to split it, or to put long text in a file with the Write tool. When the agent comes back within half an hour with the same command or a shorter one that is still too long, the guard refuses it once more. After that, exactly this command runs without the guard having read it. A command with words of a commit, a push, a merge, a git hook or a call to GitHub stays blocked, because the guard can't tell whether it does something that only the user may do. The agent breaks it down or gives it to the user. The guard goes by these words alone, so a long command that hides them can run at the third try. Before this trial, it ran at the first.
 
 This is a trial. It collects cases until the user decides what the guard should do with long commands. [The design](superpowers/specs/2027-01-01-long-commands-design.md) says why, and how to take the trial out again.
 
 The user reads the cases in a terminal:
 
 ```bash
-~/agent-forge/review/long-commands           # the list, with the cases that were broken down at the end
+~/agent-forge/review/long-commands           # the list, with the cases that were broken down or given up at the end
 ~/agent-forge/review/long-commands show 1    # the long command, what the agent ran instead, and what ran without the block
 ```
 
