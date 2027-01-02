@@ -2083,11 +2083,11 @@ hooked=$'(^|[^A-Za-z0-9_-])(-c|--config|--config-env)([[:space:]\036=]*)["\']?[C
 # What only the rules about hooks and about the first push of a new repo need runs in a process of its own, where aside is 1. So
 # nothing that it sets, counts or looks up reaches the commands behind it. Only a refusal comes out, and which switches of a hook
 # manager are exported. At a limit it ends with 1.
-aside=0 asides=0 worked_out=0
-only_refuses() { # only_refuses <function> <words>, up to 100 times
+aside=0 asides=0 first_pushes=0 worked_out=0
+only_refuses() { # only_refuses <function> <words>, up to 100 times, and as often for the first push
   local told status
   (( ! aside )) || { "$@"; return; }
-  (( ++asides <= 100 )) || return
+  if [[ $1 == judge_first_push ]]; then (( ++first_pushes <= 100 )); else (( ++asides <= 100 )); fi || return
   told=$(aside=1 lookups=0 again=0; give_up() { builtin exit 11; }; "$@"; printf '%s' "$skips_hooks$exported_names"; builtin exit 10); status=$?
   case $status in
     10) exported_names=${told:1}; (( ${told:0:1} != 2 )) || skips_hooks=2 ;;
@@ -4626,7 +4626,7 @@ judge() {
               elif [[ " ${given[*]:-} " =~ \ (--clone(=true)?|-c)\  && ( ${words[k+2]} == fork || " ${given[*]} " =~ \ (-p|(--template|--add-readme)[\ =]) ) ]]; then
                 other_clone "$here" "${given[@]}"
               elif [[ $each =~ $'\037--push'(=true)?$'\037' ]]; then
-                only_refuses judge_first_push "${given[@]}"
+                only_refuses judge_first_push "${given[@]}" || deny "$could_not_read"
               fi ;;
             'alias set')
               given=(); for each in "${words[@]:k+3}"; do known "$each"; [[ $filled == -* ]] || given+=("${filled#!}"); done
