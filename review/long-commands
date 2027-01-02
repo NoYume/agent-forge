@@ -7,8 +7,9 @@ with such a command: docs/superpowers/specs/2027-01-01-long-commands-design.md s
   long-commands collect [--now]  makes a file of each case whose last step is an hour old. scripts/sync.sh does this at session
                                  start, because Claude Code deletes a session's record after 30 days. --now doesn't wait
 
-git-guard.sh writes history.jsonl, one line for each step. Both it and the files of the cases are in ~/.claude/hooks/long-commands,
-where home-guard lets no command of a session write. They hold commands in full, so they stay on this Mac."""
+git-guard.sh writes ~/.claude/long-commands/history.jsonl, one line for each step. The files of the cases are in
+~/.claude/hooks/long-commands, where home-guard lets no command of a session write. Both hold commands in full, so they stay on
+this Mac."""
 import json
 import os
 import sys
@@ -16,8 +17,8 @@ import time
 from pathlib import Path
 
 CLAUDE = Path(os.environ.get('CLAUDE_DIR') or Path.home() / '.claude')
-FOLDER = CLAUDE / 'hooks' / 'long-commands'
-CASES = FOLDER / 'cases'
+FOLDER = CLAUDE / 'long-commands'
+CASES = CLAUDE / 'hooks' / 'long-commands'
 ENDS = {'ran': 'ran without block', 'blocked': 'stayed blocked'}   # a case without either was broken down
 MOST = 12   # calls of the agent that a case shows
 
@@ -105,7 +106,8 @@ def when(step):
 
 def collect(wait):
     os.umask(0o077)
-    CASES.mkdir(parents=True, exist_ok=True)   # from here on the guard beside it writes its history
+    CASES.mkdir(parents=True, exist_ok=True)
+    FOLDER.mkdir(exist_ok=True)   # from here on the guard writes its history
     for steps in history():
         path = CASES / f'{int(steps[0].get("at", 0))}-{"".join(c for c in str(steps[0].get("case")) if c.isalnum())[-12:]}.md'
         if not path.exists() and steps[-1].get('at', 0) <= time.time() - wait:

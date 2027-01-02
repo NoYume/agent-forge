@@ -790,7 +790,7 @@ The user reads the cases in a terminal:
 ~/agent-forge/review/long-commands show 1    # the long command, what the agent ran instead, and what ran without the block
 ```
 
-The session start that brings this trial in makes no folder for the history yet, so until the next session start every long command stays refused. A case shows up at the first session start that is at least an hour after its last step. The history is in `~/.claude/hooks/long-commands/`, where no command of a session can write. It holds commands in full, so keep it out of repos and PRs.
+The session start that brings this trial in makes no folder for the history yet, so until the next session start every long command stays refused. A case shows up at the first session start that is at least an hour after its last step. Its file is in `~/.claude/hooks/long-commands/`, where no command of a session can write. The guard writes its own notes to `~/.claude/long-commands/history.jsonl`, because `home-guard` keeps the guard out of `hooks/` too. Both hold commands in full, so keep them out of repos and PRs.
 
 ### What a command can't damage
 

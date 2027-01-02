@@ -963,8 +963,12 @@ joins() { [[ $1 == *git* && $1 =~ merge|pull|-ref|branch ]] && finds "$1" "$join
 cleans_env() { [[ $1 == *env*git* ]] && finds "$1" "$clean_env" "$2"; }
 runs_behind_path() { [[ $1 == */* && $1 =~ [[:space:]]$judged_command ]] && finds "$1" "$behind_path" "$2"; }
 # For a command with more to judge than the hook's time allows.
-# give_up [limit]: too_long takes the limit out of the message and writes it down.
-give_up() { deny "$could_not_read (limit: ${1:-${FUNCNAME[1]:-}, line ${BASH_LINENO[0]}})"; }
+# give_up [limit]: too_long takes the limit out of the message and writes it down. `give_up unread` is for a text that it can't read
+# for another reason: refused when the command has the words that the guard looks for.
+give_up() {
+  if [[ ${1:-} == unread ]]; then local takes_hooks=$too_long_for; ! { may_name "$cmd" || calls_github "$typed"; } || deny "$could_not_read"; exit 0; fi
+  deny "$could_not_read (limit: ${1:-${FUNCNAME[1]:-}, line ${BASH_LINENO[0]}})"
+}
 choice='\{[^{}]*,'   # so can a variable or {a,b} inside one: pu${X}h, pu{s,}h
 # A shell that gets a text of the command may run words that stand nowhere in it (`echo cHVzaA== | base64 -d | sh`).
 gets_text='(^|[^[:alnum:]_.-])((ba|z|da|k|fi)?sh|source|chmod|parallel|\.)([^[:alnum:]_.-]|$)'
@@ -4192,7 +4196,7 @@ judge_git() { # judge_git <1 when && follows> <2 when sure to run> <the words af
       [[ $skips_hooks == 0 || ! ${1:-} =~ ^(push|pull|merge|add)$ ]] || deny "$skipped_hooks"
       [[ ${1:-} != push ]] || { look "$aim"; judge_push subtree "${@:2}"; } ;;
     for-each-repo)   # its words are a git command, for repos that only the settings name. This one may be among them.
-      [[ $here != '?each' ]] || give_up
+      [[ $here != '?each' ]] || give_up unread
       while shift; [[ ${1:-} == --?* ]]; do ! takes_next "$1" --config || shift; done
       [[ ${1:-} != -- ]] || shift
       word=$here k=${#moved_to[@]}
@@ -4391,7 +4395,7 @@ judge() {
   if [[ -n ${2:-} ]]; then commands=$2 status=0
   else
     commands=$(read_commands "$1" "$cautious" "$reacts"); status=$?
-    (( ! elements )) || [[ $commands != *[\$[]* ]] || commands=$(hide_elements <<<"$commands") || give_up
+    (( ! elements )) || [[ $commands != *[\$[]* ]] || commands=$(hide_elements <<<"$commands") || give_up unread
     # 2 is from broken, and any status but these from a bash that couldn't start the awk.
     [[ $status == [23] || ( $status == [04] && $'\n'$commands == *$'\n'end ) ]] || broken "$no_program"
   fi
@@ -4458,7 +4462,7 @@ judge() {
       continue
     fi
     far='' runs='' joined=${words[2]} sure=${words[3]} words=("${words[@]:4}")
-    [[ $joined$sure == [01][012] ]] || give_up   # bash runs a `$( )` in what it takes for a number, so no text may get there
+    [[ $joined$sure == [01][012] ]] || give_up unread   # bash runs a `$( )` in what it takes for a number, so no text may get there
     [[ -z $within ]] || (( sure = sure && inside ))   # sure to run if the text around it does
     handed=''
     if (( ${#counts[@]} )); then
@@ -4833,12 +4837,13 @@ judge_text() {
   [[ ${2:-} != lines || $text != *'merge <'* ]] || text=$(sed -E 's/(merge )<[[:alnum:]_#-]+>/\1N/g' <<<"$text")
   judge "$text"; status=$?
   case $status in 0) return ;; 3) may_name "$text" || calls_github "$typed" || return 0 ;; *) names_one "$text" || return 0 ;; esac   # 3: too long
-  [[ ${2:-} == lines && $status == 4 ]] || give_up
+  [[ $status != 3 ]] || give_up 'more than 100 parts, or 5000 words'
+  [[ ${2:-} == lines && $status == 4 ]] || give_up unread
   text=$(joined "$text" | LC_ALL=C awk '{ bare = $0; gsub(/["\047\\]/, "", bare) }
     bare ~ /git.*(commit|am|citool|quiltimport|cherry-pick|revert|push|send-pack|remote-(http|ftp|ext|fd)|replay|fast-import|history|--con|--sk|--no-v|core\.[Hh]ooks[Pp]ath)|(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-].*)?[^[:alnum:]_-]merge|curl|(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-].*)?reactions|env.*-(.*[S$`]|-.*s)/')
   while IFS= read -r line; do
     (( ++judged <= 200 )) || give_up
-    judge "$line" || [[ $? == 4 ]] || ! names_one "$line" || give_up
+    judge "$line" || { status=$?; [[ $status == 4 ]] || ! names_one "$line" || { [[ $status != 3 ]] || give_up 'more than 100 parts, or 5000 words'; give_up unread; }; }
   done <<<"$text"
 }
 # For text that a shell of its own runs: a `cd` and an `export` in it end with it. exported is what skips_hooks is at its end.
@@ -4980,11 +4985,11 @@ done
 # too_long: what a command gets that is too long for the guard. It is refused first. When the same session comes within half an hour
 # with the same command or a shorter one, which counts as a part of it, that is refused once more, and then it runs. A command with
 # the words that the guard looks for, such as a commit, a push, a merge, a hook or a call to GitHub, never runs: it may do what only
-# the owner may do, and nothing has read it. Each step is a line in the history, in a folder beside the installed guard. Without
-# that folder, and when nothing can be written there, the command stays refused. This is for a while: review/long-commands shows
-# the cases, and its header says more.
+# the owner may do, and nothing has read it. Each step is a line in the history, in ~/.claude/long-commands for the installed guard.
+# It isn't in hooks/, because home-guard starts this hook too and refuses writes there. Without that folder, and when nothing can be
+# written there, the command stays refused. This is for a while: review/long-commands shows the cases, and its header says more.
 too_long() {
-  local folder=${BASH_SOURCE[0]%/*}/long-commands step named='' limit='7 seconds' takes_hooks=$too_long_for
+  local folder=${BASH_SOURCE[0]%/*}/../long-commands step named='' limit='7 seconds' takes_hooks=$too_long_for
   if [[ $late != 1 ]]; then limit=${late#*(limit: }; limit=${limit%%)*}; elif (( SECONDS < 7 )); then limit='bash stopped reading it'; fi
   [[ -d $folder && -w $folder ]] || deny "$could_not_read"
   ! { joins "$anywhere" ' ' || cleans_env "$anywhere" ' ' || may_name "$cmd" || calls_github "$typed" || [[ $anywhere =~ $hook_names ]]; } || named=1
