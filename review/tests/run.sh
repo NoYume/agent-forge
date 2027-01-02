@@ -477,21 +477,21 @@ quick() { # quick <name> <want> <command>: the verdict, within 8 s
 # then that part runs. Each step is a line in the history, and review/long-commands makes a file of each case. Without the folder
 # nothing is written and the command stays refused.
 long_commands() {
-  local live=$tmp/live case ask long part named a push='Claude pushes only its own branches. Changes reach main through a PR: gh pr create --base dev.'
+  local live=$tmp/live case ask long part named a evals push='Claude pushes only its own branches. Changes reach main through a PR: gh pr create --base dev.'
   mkdir -p "$live/projects/p/s/subagents" "$live/hooks/long-commands"; cp "$guard" "$live/hooks/git-guard.sh"
-  ask() { # ask <call> <command> [agent]: what the installed guard says to it, in one word
+  ask() { # ask <call> <command> [agent]: what the installed guard says to it, in one word when it is about the length
     a=$(jq -n --arg c "$2" --arg i "$1" --arg a "${3:-}" --arg d "$tmp/feature" '{session_id: "s", tool_use_id: $i, tool_input: {command: $c}, cwd: $d} + if $a == "" then {} else {agent_id: $a} end' |
       "$live/hooks/git-guard.sh" 2>>"$tmp/later_errors" | jq -r .hookSpecificOutput.permissionDecisionReason)
     case $a in *'run exactly this command once more'*) echo again ;; *'stays blocked'*) echo blocked ;; *'Split a command'*) echo split ;; '') echo runs ;; *) echo "$a" ;; esac
   }
-  long="for f in a; do echo \$f; done; $(times 'echo "$(git log -1)"; ' 80)" part=$(times 'echo "$(git log -1)"; ' 70) named="$(times 'echo "$(git log -1)"; ' 65)echo approved"
+  long="for f in a; do echo \$f; done; $(times 'echo "$(git log -1)"; ' 80)" part=$(times 'echo "$(git log -1)"; ' 70) named="$(times 'echo "$(git log -1)"; ' 65)git merge feature/y"
   expect "a long command" split "$(ask 1 "$long")"
   expect "a part that is short enough" runs "$(ask 3 'for f in a; do echo $f; done')"
   expect "the long command of another agent" split "$(ask 4 "$part" other)"
   expect "a part that is too long" again "$(ask 5 "$part")"
   expect "another part that is too long" again "$(ask 6 "$(times 'echo "$(git log -1)"; ' 60)")"
   expect "the part once more" runs "$(ask 7 "$part")"
-  expect "a part that names what only the owner may do" blocked "$(ask 8 "$named")"
+  expect "a part that the guard has to read, because it merges" blocked "$(ask 8 "$named")"
   expect "that part once more" blocked "$(ask 9 "$named")"
   expect "a part that the guard can read and refuses" "$push" "$(ask 10 'git push origin main')"
   expect "one command that can't be broken down, for the second time" again "$(ask 11 "$long")"
@@ -504,14 +504,40 @@ long_commands() {
     def result($i; $x): {type: "user", message: {content: [{type: "tool_result", tool_use_id: $i, content: $x}]}};
     call("1"; "Bash"; {command: $long}), result("1"; "refused"), call("2b"; "Write"; {file_path: "/x/steps.sh", content: "echo steps"}), result("2b"; "written"),
     call("3"; "Bash"; {command: "echo a part"}), result("3"; "a part"), call("5"; "Bash"; {command: $part}), result("5"; "refused"),
-    call("7"; "Bash"; {command: $part}), result("7"; [{type: "text", text: "the end of it"}])' >"$live/projects/p/s.jsonl"
+    call("7"; "Bash"; {command: $part}), result("7"; [{type: "text", text: "the end of it"}]),
+    call("12"; "Bash"; {command: $long}), result("12"; "HALF"), call("13"; "Bash"; {command: "echo much later"})' | sed 's/HALF/half \\ud83d/' >"$live/projects/p/s.jsonl"
   CLAUDE_DIR=$live python3 "$here/../long-commands" collect --now || fail=$((fail + 1))
   a=$(CLAUDE_DIR=$live python3 "$here/../long-commands")
   expect "the list of the cases" "ran without block, stayed blocked;broken down;" "$(sed -nE 's/^ +[0-9]+ .*   //p' <<<"$a" | tr '\n' ';')"
   a=$(CLAUDE_DIR=$live python3 "$here/../long-commands" show 1)
-  for case in "## 1. Long command" "The limit it hit: more than 100 parts" "## 2. Broken down" "Write /x/steps.sh" "echo steps" "echo a part" "## 3. Ran without block" "the end of it"; do
+  expect "the file of a case ends with it" no "$(grep -qF "much later" <<<"$a" && echo yes || echo no)"
+  for case in "## 1. Long command" "The limit it hit: more than 100 parts" "## 2. Broken down" "Write /x/steps.sh" "echo steps" "echo a part" "## 3. Ran without block" "the end of it" "half ?"; do
     expect "the file of a case has: $case" yes "$(grep -qF -- "$case" <<<"$a" && echo yes)"
   done
+  evals=$(times 'eval :; ' 101)
+  # Three times each, by an agent of its own. None of them runs. The first two aren't too long: the guard can't read them for
+  # another reason, so they are refused as before and aren't in the history.
+  while IFS= read -r case; do
+    for a in 1 2 3; do ask "$a" "${case//;;;/$'\n'}" "$case"; done | grep -qx runs && a=runs || a=refused
+    expect "never runs: $(tail -c 50 <<<"$case")" refused "$a"
+  done <<EOF
+git commit -n -m x;;;"
+(git commit -n -m x;;;git log
+${part}git push origin HEAD:refs/heads/main
+${part}git commit -n -m x
+${part}git commit -m x
+${part}export GIT_CONFIG_COUNT=0; git status
+${part}env -S 'git status'
+${part}gh repo edit --delete-branch-on-merge
+${part}gh repo delete o/r
+${part}rm .git/hooks/pre-commit
+${part}rm .git/h*/pre-commit
+${part}git pu\${X}h origin feature/x
+${part}git branch -M main
+${part}gh pr merge 5 --auto
+${evals}git push origin HEAD:refs/heads/main
+EOF
+  expect "a command that the guard can't read for another reason isn't in the history" 0 "$(jq -r 'select(.command | length < 50).case' "$live/hooks/long-commands/history.jsonl" | grep -c .)"
   rm -r "$live/hooks/long-commands"
   expect "a long command without a history" split "$(ask 1 "$long")"
   expect "its part without a history" split "$(ask 5 "$part")"

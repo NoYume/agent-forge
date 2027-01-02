@@ -25,7 +25,7 @@ MOST = 12   # calls of the agent that a case shows
 def lines(path):
     """Each line of a file that holds an object in JSON."""
     try:
-        with open(path, errors='replace') as file:
+        with open(path, encoding='utf-8', errors='replace') as file:
             for line in file:
                 try:
                     found = json.loads(line)
@@ -80,10 +80,12 @@ def write_case(steps, path):
     calls, results = record(first.get('session'), first.get('call'))
     ids = [each.get('id') for each in calls]
     start = ids.index(first['call']) + 1 if first.get('call') in ids else len(ids)
+    last = steps[-1]   # when it ended the case, what the agent did after it belongs to no case
+    end = ids.index(last.get('call')) if last.get('answer') in ENDS and last.get('call') in ids else len(ids)
     refused = {step.get('call') for step in steps}
     text = [f'{when(first)}   {Path(first.get("folder") or "?").name}   {end_of}\n',
             f'Folder: {first.get("folder")}. Session: {first.get("session")}.\n', '## 1. Long command\n', f'{len(first.get("command", ""))} characters. The limit it hit: {first.get("limit") or "not known"}.\n', block(first.get('command', '')), '## 2. Broken down\n']
-    between = [each for each in calls[start:start + MOST] if (each.get('input') or {}).get('command') not in final]
+    between = [each for each in calls[start:end][:MOST] if (each.get('input') or {}).get('command') not in final]
     for each in between:
         given = each.get('input') or {}
         mark = ', too long again' if each.get('id') in refused else ''
@@ -92,9 +94,9 @@ def write_case(steps, path):
         text += [block(step.get('command', '')) for step in steps[1:] if step.get('command') not in final] or ['The session has no record of it.\n']
     for step in final.values():
         ran = step['answer'] == 'ran'
-        text += ['## 3. Ran without block\n' if ran else '## 3. Stayed blocked, because it names something that only the owner may do\n', block(step.get('command', ''))]
+        text += ['## 3. Ran without block\n' if ran else '## 3. Stayed blocked, because it has words that the guard looks for\n', block(step.get('command', ''))]
         text += ['Its result:\n', block(results.get(step.get('call'), 'not in the record of the session')[-4000:])] if ran else []
-    path.write_text('\n'.join(text))
+    path.write_text('\n'.join(text), encoding='utf-8', errors='replace')   # a record can hold half a character
 
 
 def when(step):
