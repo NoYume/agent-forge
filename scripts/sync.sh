@@ -62,7 +62,7 @@ pull() {
 # committed don't reach ~/.claude from here. link.sh leaves out a guard with uncommitted changes itself.
 committed() {
   [[ -z $(git -C "$FORGE" diff --name-only dev -- scripts settings 2>&1
-          git -C "$FORGE" diff --name-only dev HEAD -- review/git-guard.sh review/home-guard review/home-guard.sb 2>&1) ]]
+          git -C "$FORGE" diff --name-only dev HEAD -- review/git-guard.sh review/home-guard review/home-guard.sb review/refs-guard 2>&1) ]]
 }
 
 # update: pulls, and brings ~/.claude up to date with the checkout, also when somebody else has moved that or a copy is damaged.
@@ -79,9 +79,9 @@ update() {
       return 1
     fi
   fi
-  # All is in place, so of link.sh's words only those on a changed copy and a moved file count, and no warning of a tool.
+  # All is in place, so of link.sh's words only those on a changed copy, a moved file and a restart count, and no warning of a tool.
   moved=$(grep '^moved aside: ' <<<"$why")
-  why=$(grep 'had been changed there' <<<"$why")
+  why=$(grep -e 'had been changed there' -e 'Restart the sessions' <<<"$why")
   if [[ -n $n ]]; then echo "agent-forge updated: $n new commit(s) on dev are live from this session.${why:+ $why}"
   else echo "agent-forge: ${why:-~/.claude was behind the checkout. It is up to date from this session.}"
   fi
@@ -106,13 +106,15 @@ work() {
     echo "agent-forge: no session start has asked GitHub for new commits on dev for a day or longer. A command of another session started this one, perhaps through tmux, so it can't write $CLAUDE/settings.json and hooks/. Start a session in a terminal of your own."
     rc=2
   fi
-  out=$("$FORGE/scripts/doctor.sh" 2>&1) || { echo "$out"; rc=2; }
+  # What it says on stdout is shown too, and isn't a problem. After status 0 its stderr holds at most a warning of a tool.
+  { out=$("$FORGE/scripts/doctor.sh" 2>&1 >&3) || { echo "$out"; rc=2; }; } 3>&1
   return "$rc"
 }
 
 # Everything runs inside main, so bash has read the whole file before a merge replaces it.
 main() {
   local said rc=0
+  unset GIT_CONFIG_COUNT         # review/refs-guard is on in here too, and a broken one would keep its own repair away
   [[ -t 0 ]] || cat >/dev/null   # the hook's JSON input is not needed
   said=$(work) || rc=2
   [[ -n $said ]] || return "$rc"

@@ -9,11 +9,9 @@ permissions:
   contents: read
 
 jobs:
-  # The tests run in parts, because CI finishes sooner that way. guard runs on ubuntu-slim, a machine with one processor where
-  # GitHub stops a job after 15 minutes, whatever timeout-minutes says. The other parts run on ubuntu-latest, which has four
-  # processors and no such limit: review, verify and setup start their longest tests in groups side by side, and flows takes about
-  # 12 minutes on ubuntu-slim. A new step goes to the part that takes the least time, or to one on ubuntu-latest when it needs
-  # Ruby, which ubuntu-slim doesn't have.
+  # The tests run in parts on ubuntu-latest, because CI finishes sooner that way. The machine has four processors, and review,
+  # guard, verify and setup start their longest tests in groups side by side. A new step goes to the part that takes the least
+  # time.
   tests:
     name: tests (${{ matrix.part }})
     runs-on: ${{ matrix.machine }}
@@ -29,7 +27,7 @@ jobs:
           - part: flows
             machine: ubuntu-latest
           - part: guard
-            machine: ubuntu-slim
+            machine: ubuntu-latest
           - part: setup
             machine: ubuntu-latest
     steps:
@@ -41,20 +39,21 @@ jobs:
       - name: Shell syntax
         if: matrix.part == 'guard'
         run: |
-          for f in scripts/*.sh review/git-guard.sh review/home-guard review/settings-guard review/agent-repo-setup review/tests/run.sh review/tests/run-home-guard.sh review/tests/run-settings.sh review/tests/run-gate.sh review/tests/run-gate-flow.sh review/tests/run-automerge.sh review/tests/run-setup.sh review/tests/setup-cases/lib.sh review/tests/groups.sh review/tests/run-setup-cases.sh review/tests/run-signoff.sh review/tests/run-review.sh review/tests/run-review-flow.sh review/tests/run-tally.sh review/tests/run-replay.sh review/tests/run-verify.sh review/tests/run-verify-container.sh review/tests/run-verify-post.sh review/tests/run-verify-flow.sh review/tests/run-verify-tally.sh review/tests/run-lint-loop-due.sh review/tests/verify-tally-cases/bin/gh review/tests/verify-cases/post/curl review/tests/verify-cases/bin/docker review/tests/verify-cases/bin/gh review/tests/verify-cases/claude review/tests/verify-cases/claude-judge .github/verifier/verify-read .github/verifier/verify-judge .github/verifier/verify-rules .github/verifier/verify-run .github/verifier/probe-entry .github/verifier/withhold.sh .github/verifier/reports.sh .github/verifier/verify-pick .github/verifier/verify-post review/verify-tally review/agent-automerge review/signoff-agent-pr review/gate-replay review/review-tally review/review-replay review/verify-trial review/templates/agent-repo/.github/agent-gate/gate review/templates/agent-repo/.github/agent-gate/gather review/templates/agent-repo/.github/agent-gate/digest review/templates/agent-repo/.github/agent-gate/apply review/templates/agent-repo/.github/agent-gate/checks review/templates/agent-repo/.github/agent-gate/run review/templates/agent-repo/.github/agent-gate/classify review/templates/agent-repo/.github/agent-gate/review-rules review/templates/agent-repo/.github/agent-gate/review-gather review/templates/agent-repo/.github/agent-gate/model-call.sh review/templates/agent-repo/.github/agent-gate/holds.sh review/templates/agent-repo/.github/agent-gate/text-check review/templates/agent-repo/.github/agent-gate/review-read review/templates/agent-repo/.github/agent-gate/review-apply review/templates/agent-repo/.github/agent-gate/review-rerun review/templates/agent-repo/.github/agent-gate/review-run review/templates/agent-repo/.github/agent-gate/review-only-rules.sh review/tests/review-cases/bin/gh review/tests/review-cases/bin/curl review/tests/review-cases/claude review/tests/apply-cases/bin/gh review/tests/automerge-cases/bin/gh review/tests/setup-cases/bin/gh review/tests/setup-cases/bin/mktemp review/tests/setup-cases/bin/security review/tests/signoff-cases/bin/gh review/tests/signoff-cases/touchid review/tests/flow-cases/claude review/tests/tally-cases/bin/gh review/tests/run-failing-calls.sh review/tests/failing-calls-cases/bin/gh review/tests/failing-calls-cases/bin/claude review/tests/failing-calls-cases/tree/.github/agent-gate/ask.sh review/tests/failing-calls-cases/tree/.github/agent-gate/ready review/tests/failing-calls-cases/tree/review/labels review/tests/failing-calls-cases/tree/review/signoff-agent-pr review/tests/failing-calls-cases/tree/review/tests/run-ready.sh review/tests/failing-calls-cases/tree/review/tests/run-labels.sh settings/statusline-command.sh; do
+          for f in scripts/*.sh review/git-guard.sh review/home-guard review/settings-guard review/agent-repo-setup review/tests/run.sh review/tests/run-refs-guard.sh review/tests/run-home-guard.sh review/tests/run-settings.sh review/tests/run-gate.sh review/tests/run-gate-flow.sh review/tests/run-automerge.sh review/tests/run-setup.sh review/tests/setup-cases/lib.sh review/tests/groups.sh review/tests/run-setup-cases.sh review/tests/run-signoff.sh review/tests/run-review.sh review/tests/run-review-flow.sh review/tests/run-tally.sh review/tests/run-replay.sh review/tests/run-verify.sh review/tests/run-verify-container.sh review/tests/run-verify-post.sh review/tests/run-verify-flow.sh review/tests/run-verify-tally.sh review/tests/run-lint-loop-due.sh review/tests/run-guard-check.sh review/checks/guard/image review/tests/verify-tally-cases/bin/gh review/tests/verify-cases/post/curl review/tests/verify-cases/bin/docker review/tests/verify-cases/bin/gh review/tests/verify-cases/claude review/tests/verify-cases/claude-judge .github/verifier/verify-read .github/verifier/verify-judge .github/verifier/verify-rules .github/verifier/verify-run .github/verifier/probe-entry .github/verifier/withhold.sh .github/verifier/reports.sh .github/verifier/verify-pick .github/verifier/verify-post review/verify-tally review/agent-automerge review/signoff-agent-pr review/gate-replay review/review-tally review/review-replay review/verify-trial review/templates/agent-repo/.github/agent-gate/gate review/templates/agent-repo/.github/agent-gate/gather review/templates/agent-repo/.github/agent-gate/digest review/templates/agent-repo/.github/agent-gate/apply review/templates/agent-repo/.github/agent-gate/checks review/templates/agent-repo/.github/agent-gate/run review/templates/agent-repo/.github/agent-gate/classify review/templates/agent-repo/.github/agent-gate/review-rules review/templates/agent-repo/.github/agent-gate/review-gather review/templates/agent-repo/.github/agent-gate/model-call.sh review/templates/agent-repo/.github/agent-gate/holds.sh review/templates/agent-repo/.github/agent-gate/text-check review/templates/agent-repo/.github/agent-gate/review-read review/templates/agent-repo/.github/agent-gate/review-apply review/templates/agent-repo/.github/agent-gate/review-rerun review/templates/agent-repo/.github/agent-gate/review-run review/templates/agent-repo/.github/agent-gate/review-only-rules.sh review/tests/review-cases/bin/gh review/tests/review-cases/bin/curl review/tests/review-cases/claude review/tests/apply-cases/bin/gh review/tests/automerge-cases/bin/gh review/tests/setup-cases/bin/gh review/tests/setup-cases/bin/mktemp review/tests/setup-cases/bin/security review/tests/signoff-cases/bin/gh review/tests/signoff-cases/touchid review/tests/flow-cases/claude review/tests/tally-cases/bin/gh review/tests/run-failing-calls.sh review/tests/failing-calls-cases/bin/gh review/tests/failing-calls-cases/bin/claude review/tests/failing-calls-cases/tree/.github/agent-gate/ask.sh review/tests/failing-calls-cases/tree/.github/agent-gate/ready review/tests/failing-calls-cases/tree/review/labels review/tests/failing-calls-cases/tree/review/signoff-agent-pr review/tests/failing-calls-cases/tree/review/tests/run-ready.sh review/tests/failing-calls-cases/tree/review/tests/run-labels.sh settings/statusline-command.sh; do
             bash -n "$f"
           done
+          dash -n review/refs-guard
           perl -c .github/verifier/unpack.pl
 
       # The compiled files go to RUNNER_TEMP, so that the checkout gets no __pycache__.
       - name: Python syntax
         if: matrix.part == 'guard'
-        run: PYTHONPYCACHEPREFIX="$RUNNER_TEMP/pycache" python3 -m py_compile review/checks/exceptions.py review/checks/failing-calls/check review/checks/failing-calls/judge.py review/checks/failing-calls/wrap.py review/tests/run-exceptions.py review/tests/verify-cases/reach.py review/tests/verify-cases/rewrite.py
+        run: PYTHONPYCACHEPREFIX="$RUNNER_TEMP/pycache" python3 -m py_compile review/checks/exceptions.py review/checks/failing-calls/check review/checks/failing-calls/judge.py review/checks/failing-calls/wrap.py review/checks/guard/arrays.py review/checks/guard/compare.py review/checks/guard/hooks.py review/checks/guard/merges.py review/checks/guard/pushes.py review/checks/guard/settings.py review/checks/guard/shared.py review/checks/guard/stand-in.py review/checks/guard/check review/checks/guard/texts.py review/checks/guard/updates.py review/tests/run-exceptions.py review/tests/verify-cases/reach.py review/tests/verify-cases/rewrite.py
 
       # Errors only until the older scripts have been cleaned up against shellcheck's warnings.
       - name: shellcheck
         if: matrix.part == 'review'
-        run: shellcheck -S error scripts/*.sh review/git-guard.sh review/home-guard review/settings-guard review/agent-repo-setup review/tests/run.sh review/tests/run-home-guard.sh review/tests/run-settings.sh review/tests/run-gate.sh review/tests/run-gate-flow.sh review/tests/run-automerge.sh review/tests/run-setup.sh review/tests/setup-cases/lib.sh review/tests/groups.sh review/tests/run-setup-cases.sh review/tests/run-signoff.sh review/tests/run-review.sh review/tests/run-review-flow.sh review/tests/run-tally.sh review/tests/run-replay.sh review/tests/run-verify.sh review/tests/run-verify-container.sh review/tests/run-verify-post.sh review/tests/run-verify-flow.sh review/tests/run-verify-tally.sh review/tests/run-lint-loop-due.sh review/tests/verify-tally-cases/bin/gh review/tests/verify-cases/post/curl review/tests/verify-cases/bin/docker review/tests/verify-cases/bin/gh review/tests/verify-cases/claude review/tests/verify-cases/claude-judge .github/verifier/verify-read .github/verifier/verify-judge .github/verifier/verify-rules .github/verifier/verify-run .github/verifier/probe-entry .github/verifier/withhold.sh .github/verifier/reports.sh .github/verifier/verify-pick .github/verifier/verify-post review/verify-tally review/agent-automerge review/signoff-agent-pr review/gate-replay review/review-tally review/review-replay review/verify-trial review/templates/agent-repo/.github/agent-gate/gate review/templates/agent-repo/.github/agent-gate/gather review/templates/agent-repo/.github/agent-gate/digest review/templates/agent-repo/.github/agent-gate/apply review/templates/agent-repo/.github/agent-gate/checks review/templates/agent-repo/.github/agent-gate/run review/templates/agent-repo/.github/agent-gate/classify review/templates/agent-repo/.github/agent-gate/review-rules review/templates/agent-repo/.github/agent-gate/review-gather review/templates/agent-repo/.github/agent-gate/model-call.sh review/templates/agent-repo/.github/agent-gate/holds.sh review/templates/agent-repo/.github/agent-gate/text-check review/templates/agent-repo/.github/agent-gate/review-read review/templates/agent-repo/.github/agent-gate/review-apply review/templates/agent-repo/.github/agent-gate/review-rerun review/templates/agent-repo/.github/agent-gate/review-run review/templates/agent-repo/.github/agent-gate/review-only-rules.sh review/tests/review-cases/bin/gh review/tests/review-cases/bin/curl review/tests/review-cases/claude review/tests/apply-cases/bin/gh review/tests/automerge-cases/bin/gh review/tests/setup-cases/bin/gh review/tests/setup-cases/bin/mktemp review/tests/setup-cases/bin/security review/tests/signoff-cases/bin/gh review/tests/signoff-cases/touchid review/tests/flow-cases/claude review/tests/tally-cases/bin/gh review/tests/run-failing-calls.sh review/tests/failing-calls-cases/bin/gh review/tests/failing-calls-cases/bin/claude review/tests/failing-calls-cases/tree/.github/agent-gate/ask.sh review/tests/failing-calls-cases/tree/.github/agent-gate/ready review/tests/failing-calls-cases/tree/review/labels review/tests/failing-calls-cases/tree/review/signoff-agent-pr review/tests/failing-calls-cases/tree/review/tests/run-ready.sh review/tests/failing-calls-cases/tree/review/tests/run-labels.sh
+        run: shellcheck -S error scripts/*.sh review/git-guard.sh review/home-guard review/settings-guard review/refs-guard review/agent-repo-setup review/tests/run.sh review/tests/run-refs-guard.sh review/tests/run-home-guard.sh review/tests/run-settings.sh review/tests/run-gate.sh review/tests/run-gate-flow.sh review/tests/run-automerge.sh review/tests/run-setup.sh review/tests/setup-cases/lib.sh review/tests/groups.sh review/tests/run-setup-cases.sh review/tests/run-signoff.sh review/tests/run-review.sh review/tests/run-review-flow.sh review/tests/run-tally.sh review/tests/run-replay.sh review/tests/run-verify.sh review/tests/run-verify-container.sh review/tests/run-verify-post.sh review/tests/run-verify-flow.sh review/tests/run-verify-tally.sh review/tests/run-lint-loop-due.sh review/tests/run-guard-check.sh review/checks/guard/image review/tests/verify-tally-cases/bin/gh review/tests/verify-cases/post/curl review/tests/verify-cases/bin/docker review/tests/verify-cases/bin/gh review/tests/verify-cases/claude review/tests/verify-cases/claude-judge .github/verifier/verify-read .github/verifier/verify-judge .github/verifier/verify-rules .github/verifier/verify-run .github/verifier/probe-entry .github/verifier/withhold.sh .github/verifier/reports.sh .github/verifier/verify-pick .github/verifier/verify-post review/verify-tally review/agent-automerge review/signoff-agent-pr review/gate-replay review/review-tally review/review-replay review/verify-trial review/templates/agent-repo/.github/agent-gate/gate review/templates/agent-repo/.github/agent-gate/gather review/templates/agent-repo/.github/agent-gate/digest review/templates/agent-repo/.github/agent-gate/apply review/templates/agent-repo/.github/agent-gate/checks review/templates/agent-repo/.github/agent-gate/run review/templates/agent-repo/.github/agent-gate/classify review/templates/agent-repo/.github/agent-gate/review-rules review/templates/agent-repo/.github/agent-gate/review-gather review/templates/agent-repo/.github/agent-gate/model-call.sh review/templates/agent-repo/.github/agent-gate/holds.sh review/templates/agent-repo/.github/agent-gate/text-check review/templates/agent-repo/.github/agent-gate/review-read review/templates/agent-repo/.github/agent-gate/review-apply review/templates/agent-repo/.github/agent-gate/review-rerun review/templates/agent-repo/.github/agent-gate/review-run review/templates/agent-repo/.github/agent-gate/review-only-rules.sh review/tests/review-cases/bin/gh review/tests/review-cases/bin/curl review/tests/review-cases/claude review/tests/apply-cases/bin/gh review/tests/automerge-cases/bin/gh review/tests/setup-cases/bin/gh review/tests/setup-cases/bin/mktemp review/tests/setup-cases/bin/security review/tests/signoff-cases/bin/gh review/tests/signoff-cases/touchid review/tests/flow-cases/claude review/tests/tally-cases/bin/gh review/tests/run-failing-calls.sh review/tests/failing-calls-cases/bin/gh review/tests/failing-calls-cases/bin/claude review/tests/failing-calls-cases/tree/.github/agent-gate/ask.sh review/tests/failing-calls-cases/tree/.github/agent-gate/ready review/tests/failing-calls-cases/tree/review/labels review/tests/failing-calls-cases/tree/review/signoff-agent-pr review/tests/failing-calls-cases/tree/review/tests/run-ready.sh review/tests/failing-calls-cases/tree/review/tests/run-labels.sh
 
       - name: JSON
         if: matrix.part == 'guard'
@@ -80,7 +79,7 @@ jobs:
 
       - name: Guard tests
         if: matrix.part == 'guard'
-        run: review/tests/run.sh
+        run: exec review/tests/run.sh
 
       - name: Settings tests
         if: matrix.part == 'verify'
@@ -89,6 +88,10 @@ jobs:
       - name: Home guard tests
         if: matrix.part == 'verify'
         run: review/tests/run-home-guard.sh
+
+      - name: Git hook tests
+        if: matrix.part == 'verify'
+        run: review/tests/run-refs-guard.sh
 
       - name: Setup and update tests
         if: matrix.part == 'setup'
@@ -160,7 +163,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: pipx run zizmor==1.33.1 --config .github/zizmor.yml .github/workflows .github/dependabot.yml
 
-  # home-guard's profile needs a Mac. The scripts around it run there too, with the bash 3.2 and the tools of a Mac.
+  # home-guard's profile needs a Mac. The scripts around it and the git hook run there too, with the bash 3.2 and the tools of a Mac.
   mac:
     runs-on: macos-latest
     timeout-minutes: 14
@@ -175,10 +178,13 @@ jobs:
       - name: Settings tests
         run: /bin/bash review/tests/run-settings.sh
 
+      - name: Git hook tests
+        run: /bin/bash review/tests/run-refs-guard.sh
+
   # Docker doesn't work on ubuntu-slim, so the tests with real containers have a machine of their own.
   containers:
     runs-on: ubuntu-latest
-    timeout-minutes: 14
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -189,6 +195,9 @@ jobs:
 
       - name: Verifier container tests
         run: review/tests/run-verify-container.sh
+
+      - name: Guard comparison tests
+        run: review/tests/run-guard-check.sh
 
   # Lets the calls to jq, gh, curl, git and ruby fail, one at a time, in the scripts that the tests start. The label names the
   # system, because another bash or jq can give another result. Ruby comes with its image. run-review-flow:2/6 is the second
@@ -276,10 +285,50 @@ jobs:
           review/checks/failing-calls/check --since HEAD^1 --join "$RUNNER_TEMP/rows"
           [[ $PARTS == success ]]
 
+  # The guard of a PR against the one it replaces, in containers. The label names the system, because another bash can give
+  # another result.
+  guard-comparison:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2   # the base branch too, which has the old guard
+
+      - name: The old guard against the new
+        run: review/checks/guard/check --since HEAD^1
+
+  # Puts the small faults of guard-faults.tsv into copies of the guard, each part its share, and wants the comparison to
+  # notice each. --changed ends with 3 when the PR changes nothing that the comparison looks at.
+  guard-faults:
+    name: guard-faults (${{ matrix.part }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: The comparison notices each fault
+        env:
+          SHARE: ${{ matrix.part }}/${{ strategy.job-total }}
+        run: |
+          status=0
+          review/checks/guard/check --changed --since HEAD^1 || status=$?
+          if (( status == 3 )); then exit 0; elif (( status )); then exit "$status"; fi
+          review/tests/run-guard-check.sh --faults "$SHARE"
+
   # Stands for the jobs whose names vary. agent-repo-setup requires each job with a fixed name by itself, and this one is how
-  # a part of tests or failing-calls blocks a PR. It runs after a failure too: GitHub lets a PR merge when a required job is skipped.
+  # a part of tests, failing-calls or guard-faults blocks a PR. It runs after a failure too: GitHub lets a PR merge when a
+  # required job is skipped.
   check:
-    needs: [tests, mac, containers, failing-calls, failing-calls-result]
+    needs: [tests, mac, containers, failing-calls, failing-calls-result, guard-comparison, guard-faults]
     if: always()
     runs-on: ubuntu-slim
     timeout-minutes: 2
@@ -291,4 +340,6 @@ jobs:
           CONTAINERS: ${{ needs.containers.result }}
           CALLS: ${{ needs.failing-calls.result }}
           CALLS_RESULT: ${{ needs.failing-calls-result.result }}
-        run: '[[ $TESTS == success && $MAC == success && $CONTAINERS == success && $CALLS == success && $CALLS_RESULT == success ]]'
+          GUARD: ${{ needs.guard-comparison.result }}
+          FAULTS: ${{ needs.guard-faults.result }}
+        run: '[[ $TESTS == success && $MAC == success && $CONTAINERS == success && $CALLS == success && $CALLS_RESULT == success && $GUARD == success && $FAULTS == success ]]'

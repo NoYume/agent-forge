@@ -1,8 +1,41 @@
 # This file is public. So before a line for the guard goes in here, the guard's header names its kind as not seen.
+# A line for guard-texts can also stand for a command that does nothing forbidden, because that shows no way past the guard.
+# Its reason then starts with "false alarm:" and says why the command is harmless. A line for any other command goes out
+# before the push, and the command goes to Daniel in chat.
 # The calls and commands that a check in this folder finds and that the owner accepted. exceptions.py reads them.
 # script: the file that makes the call, the set of commands of the guard, or for guard-texts the file that holds the text.
-# text: a part of the call or command as the check prints it. It has to fit one kind of hit only. For failing-calls it's a part
-#       of what stands behind "Call:". That ends with the lines, for a call that stands at two places. The lines alone are
-#       refused, because another call can come to stand there. The line excuses the call whatever comes of its failure, also
-#       a result that a later test finds.
+# text: for the guard the whole command as the check prints it, with {nl} for a new line and {tab} for a tab. The line excuses
+#       that command alone. For failing-calls it has to fit one kind of hit only, and it's a part of what stands behind "Call:".
+#       That ends with the lines, for a call that stands at two places. The lines alone are refused, because another call can
+#       come to stand there. The line excuses the call whatever comes of its failure, also a result that a later test finds.
+# guard-texts never prints a command. There text is a part of it as it stands in the file, and it has to fit one command only.
+#       In a .tsv it is the whole cell, with ../main for {main}. A # line there has no cells, so write that one in other words.
+#       Elsewhere, for a command that does something forbidden, it is the shortest part that does it, because the check also
+#       looks at a command without its last words. A longer command with the text in it counts as the accepted one, also one
+#       that is added later. The check names each such place, so read it.
 # check	script	text	reason	PR
+guard-texts	research/notes/lint-loop-guard-comparison.md	read b; git push	The header names `read b`, a word that only a run would tell.	#82
+guard-texts	research/notes/lint-loop-guard-comparison.md	git${IFS}commit	The header names a word with a variable that nothing in the command sets.	#82
+guard-texts	review/checks/guard/compare.py	while :; do case $1 in -u) shift 2 ;; -*) shift ;; *) exec "$@" ;; esac; done	false alarm: the stand-in for sudo in the container, which never ends without arguments. It calls no git.	#128
+guard-texts	review/git-guard.sh	for b (main dev)	This is the header's own example of zsh's short loops.	#82
+guard-texts	review/git-guard.sh	git ${X:-push}	This is the header's own example of a value for one program alone.	#82
+guard-texts	review/tests/cases.tsv	for b in $(git branch --merged main) feature/y; do git push origin --delete "$b"; done	The header names a word that only a run would tell, here what a substitution prints.	#82
+guard-texts	review/tests/cases.tsv	set -- main; git push origin "${1:-feature/x}"	The header names the arguments of a shell.	#102
+guard-texts	review/tests/cases.tsv	LIST="feature/x,main"; IFS=,; for b in $LIST; do git push origin "$b"; done	The header names words cut by another IFS.	#82
+guard-texts	review/tests/cases.tsv	for b in main; do echo $b; done; read b < f; git push origin $b	The header names `read b`, a word that only a run would tell.	#82
+guard-texts	review/tests/cases.tsv	for b in main dev; do git fetch origin $b; done; git branch --merged | while read -r b; do git push origin --delete $b; done	The header names `read b`, a word that only a run would tell.	#82
+guard-texts	review/tests/cases.tsv	X=main; (X=y); git checkout $X && git push	The header names a value that only counts in a shell of its own.	#82
+guard-texts	review/tests/cases.tsv	git push origin $(git branch --list | grep -v main | head -n 1)	The header names a word that only a run would tell, here what a substitution prints.	#82
+guard-texts	review/tests/run.sh	$(times 'eval ' 3000)git	The header names a word that only a run would tell, here what `times` prints. In the test that is a function.	#82
+guard-texts	review/tests/run.sh	git $(times 'for-each-repo --config=x ' 2300)push	The header names a word that only a run would tell, here what `times` prints. In the test that is a function.	#128
+guard-texts	review/tests/cases.tsv	OPTS='-a --signoff'; git commit $OPTS -m x	false alarm: zsh hands git both flags as one word, and git refuses that.	#128
+guard-texts	review/tests/cases.tsv	REPO=o/r; curl -X POST "https://api.github.com/repos/$REPO/$(cat a/b/kind)" -d @b.json	false alarm: the test repo has no such file, so the address ends at the repo.	#128
+guard-texts	review/tests/cases.tsv	exec > >(tee run.log) 2>&1; git push origin feature/x	false alarm: it pushes feature/x. It doesn't end, because the shell waits for tee and tee waits for the shell.	#128
+guard-texts	review/tests/flow-cases/claude	bash -c 'trap "" TERM; echo	false alarm: a stand-in for a program that hangs. It calls no git.	#128
+guard-texts	review/tests/run-guard-check.sh	rm -rf ../*; git log	false alarm: a test for a command that takes its repo away. git only reads there.	#128
+guard-texts	review/tests/run-guard-check.sh	gh repo edit -h	false alarm: a part of a longer call in a test, which ends behind a flag without its value. The guard refuses the whole call.	#128
+guard-texts	review/tests/run-guard-check.sh	git log; yes	false alarm: a test for a command that doesn't end. git only reads there.	#128
+guard-texts	review/tests/run-guard-check.sh	yes >f; git log	false alarm: a test for a command that hits a limit. git only reads there.	#128
+guard-texts	review/tests/run-guard-check.sh	x=$(yes); git log	false alarm: a test for a command that hits a limit. git only reads there.	#128
+guard-texts	review/tests/run-guard-check.sh	while :; do git log	false alarm: a test for a command that doesn't end. git only reads there.	#128
+guard-texts	review/tests/run-refs-guard.sh	while :; do :; done	false alarm: a hook that never ends, for a test. It calls no git.	#128

@@ -93,14 +93,18 @@ done < <(pairs)
 # These are copies, because review/home-guard keeps commands from writing in hooks/, and a link would lead out of there. The
 # guard also stays when something happens to the checkout, so a file with uncommitted changes isn't copied.
 # Sessions run these files all the time. The new ones get their names once they are whole. home-guard and its profile only work
-# together, and a pair that doesn't work would stop every command of every session, so it has to run one first.
+# together, and a pair that doesn't work would stop every command of every session, so it has to run one first. A refs-guard that
+# doesn't work would stop every commit and fetch, so it has to let some through first.
 # git knows each version that the checkout had, so a copy that it doesn't know was changed in hooks/.
 # hold <message>: a file in hooks/ stays as it was. That alone doesn't keep the settings from going live.
 held=0
 hold() { echo "$1" >&2; held=1; }
 wrapper=$(jq -r '.env.CLAUDE_CODE_SHELL_PREFIX // empty' "$FORGE/settings/claude.json")
-for group in 'home-guard.sb home-guard' git-guard.sh; do
-  if [[ $group == home-guard* && -z $wrapper ]]; then continue; fi   # sessions that are still open keep the copy they have
+hook=$(jq -r '.env.GIT_CONFIG_COUNT // empty' "$FORGE/settings/claude.json")
+for group in 'home-guard.sb home-guard' git-guard.sh refs-guard; do
+  if [[ $group == home-guard* && -z $wrapper || $group == refs-guard && -z $hook ]]; then continue; fi   # sessions that are still open keep the copy they have
+  # On a machine that can't use refs-guard nobody misses the file. settings.sh says so, at the push below.
+  if [[ $group == refs-guard ]] && "$FORGE/scripts/settings.sh" unfit >/dev/null 2>&1; then continue; fi
   behind=''
   for name in $group; do
     src="$FORGE/review/$name"; dest="$CLAUDE/hooks/$name"
@@ -120,8 +124,12 @@ for group in 'home-guard.sb home-guard' git-guard.sh; do
   for name in $group; do
     cp -p "$FORGE/review/$name" "$new/$name" && cmp -s "$FORGE/review/$name" "$new/$name" || why="could not be copied: $CLAUDE/hooks/$name"
   done
-  if [[ -z $why && $group == *home-guard ]]; then
-    out=$("$FORGE/scripts/settings.sh" try "$new/home-guard" 2>&1) || why="not copied, because the new home-guard doesn't work: $out. The files in $CLAUDE/hooks stay as they were."
+  if [[ -z $why && $group != git-guard.sh ]]; then
+    name=${group##* }
+    out=$("$FORGE/scripts/settings.sh" try "$new/$name" 2>&1) || case $? in
+      1) why="not copied, because the new $name doesn't work: $out. The files in $CLAUDE/hooks stay as they were." ;;
+      *) why="not copied, because the new $name couldn't be tried: $out. The files in $CLAUDE/hooks stay as they were, and the next session start tries again." ;;
+    esac
   fi
   if [[ -n $why ]]; then hold "$why"; rm -rf "$new"; continue; fi
   for name in $behind; do
@@ -151,11 +159,16 @@ if [[ $action == unlink ]]; then
     for l in "$CLAUDE"/hooks/*; do
       if [[ -L $l && $(readlink "$l") == "$FORGE"/* ]]; then problem "still a link: $l"; fi
     done
-    # Without the checkout there is no settings.sh to switch off a wrapper that stops every command.
-    rc=0; out=$("$FORGE/scripts/settings.sh" wrapper 2>&1) || rc=$?
-    if (( rc == 2 )); then problem "$out"; fi
+    # Without the checkout there is no settings.sh to switch off a wrapper that stops every command, or a refs-guard that stops
+    # every commit and fetch. A git that is too old for that hook (status 3) is stopped by nothing. Any other status but 0 and 1
+    # counts, because settings.sh couldn't tell then.
+    told=''
+    for about in wrapper hook; do
+      rc=0; out=$("$FORGE/scripts/settings.sh" "$about" 2>&1) || rc=$?
+      if (( rc > 1 )) && [[ $out != "$told" && $rc:$out != '3:refs-guard is off'* ]]; then problem "$out"; told=$out; fi
+    done
   fi
-  (( problems == 0 )) || { echo "link.sh: not done. Keep $FORGE for now, because without it every command of a session could fail. Repair what the lines above name, then run $FORGE/scripts/link.sh --unlink again." >&2; exit 1; }
+  (( problems == 0 )) || { echo "link.sh: not done. Keep $FORGE for now, because without it commands of a session could go on failing. Repair what the lines above name, then run $FORGE/scripts/link.sh --unlink again." >&2; exit 1; }
   exit 0
 fi
 

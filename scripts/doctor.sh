@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Check that agent-forge is wired into ~/.claude and that the live checkout is safe to load.
 # Silent when healthy. Problems go to stderr with exit 2, which a SessionStart hook shows
-# to the user.
+# to the user. A git that is too old for review/refs-guard breaks nothing, so when it is all there is to say, that is one
+# line on stdout with exit 0.
 set -uo pipefail
 
 FORGE=${FORGE_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd -P)}
-problems=""
+problems="" note=""
 add() { problems+="  - $1"$'\n'; }
 
 if [[ ! -d $FORGE/scripts ]]; then
@@ -19,7 +20,7 @@ else
       add "the live checkout is on '${branch:-no branch}', not dev. Every session is loading that branch."
     fi
     if [[ -n $(git -C "$FORGE" status --porcelain) ]]; then
-      add "the live checkout has uncommitted changes. They block updates. Those in a file that ~/.claude links to, in scripts/ and in review/settings-guard are live now. Those in git-guard.sh, home-guard and home-guard.sb don't reach the copies in ~/.claude/hooks. Move the changes to a worktree."
+      add "the live checkout has uncommitted changes. They block updates. Those in a file that ~/.claude links to, in scripts/ and in review/settings-guard are live now. Those in git-guard.sh, home-guard, home-guard.sb and refs-guard don't reach the copies in ~/.claude/hooks. Move the changes to a worktree."
     fi
   else
     add "git can't read $FORGE, so no update comes in."
@@ -36,12 +37,18 @@ else
   if "$FORGE/review/settings-guard" /dev/null >/dev/null 2>&1; then
     add "$FORGE/review/settings-guard is damaged and takes every file, so nothing notices settings without the guard, and sync.sh keeps no copies."
   fi
-  out=$("$FORGE/scripts/settings.sh" wrapper 2>/dev/null)
-  [[ -z $out ]] || add "$out"
+  for about in wrapper hook; do
+    out=$("$FORGE/scripts/settings.sh" "$about" 2>/dev/null)
+    if [[ $? == 3 ]]; then note=$out; elif [[ -n $out ]]; then add "$out"; fi
+  done
 fi
 [[ -n $(find "$HOME/Backups/" -maxdepth 1 -name 'claude-*.tar.gz' -mtime -14 2>/dev/null) ]] ||
   add "$HOME/Backups has no full archive from the last 14 days. Run $FORGE/scripts/backup.sh."
 
-[[ -z $problems ]] && exit 0
+if [[ -z $problems ]]; then
+  [[ -z $note ]] || echo "agent-forge: $note"
+  exit 0
+fi
+[[ -z $note ]] || add "$note"
 printf 'agent-forge needs attention:\n%s' "$problems" >&2
 exit 2

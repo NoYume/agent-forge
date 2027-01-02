@@ -89,6 +89,17 @@ class Fit(unittest.TestCase):
     def test_two_lines_for_one_hit(self):
         self.assertEqual(fit([line('-n'), line('git x -n', number=2)], [self.one]), ([], [], []))
 
+    def test_a_text_of_a_tsv_is_the_whole_cell(self):
+        cell, longer = Hit('x.tsv', 'git x', 'git x'), Hit('x.tsv', 'git x', 'git x; git y')
+        texts = Line('guard-texts', 'x.tsv', 'git x', 'why', '#1', 1)
+        self.assertEqual(fit([texts], [cell, longer]), ([longer], [], []))
+        self.assertEqual(fit([texts], [longer]), ([longer], [texts], []))
+
+    def test_a_text_of_another_file_is_a_part(self):
+        for name in ('x.md', 'xtsv'):
+            hits = [Hit(name, 'git x', 'git x'), Hit(name, 'git x', 'git x; git y')]
+            self.assertEqual(fit([Line('guard-texts', name, 'git x', 'why', '#1', 1)], hits), ([], [], []))
+
     def test_no_lines(self):
         self.assertEqual(fit([], [self.one]), ([self.one], [], []))
 

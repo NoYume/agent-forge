@@ -40,8 +40,9 @@ world() {
   (cd "$root" && tar -cf - scripts settings global skills vendor/skills review/*-guard* review/agent-* review/templates) | tar -xf - -C "$forge"
   # On a Mac the wrapper protects the home folder that the system names, and here that has to be the made-up one.
   sed "s|^home=.*|home='$c/home'|" "$root/review/home-guard" >"$forge/review/home-guard"
-  # The wrapper is switched on here, also when the repo has it switched off.
-  jq '.env.CLAUDE_CODE_SHELL_PREFIX = "$HOME/.claude/hooks/home-guard"' "$root/settings/claude.json" >"$forge/settings/claude.json"
+  # The wrapper is switched on here, also when the repo has it switched off. The hook in git is off, because the image of this
+  # runner has an older git. run-refs-guard.sh tests its installation.
+  jq '.env = {CLAUDE_CODE_SHELL_PREFIX: "$HOME/.claude/hooks/home-guard"}' "$root/settings/claude.json" >"$forge/settings/claude.json"
   git -C "$forge" init -q -b dev
   git -C "$forge" add -A
   git -C "$forge" -c user.name=t -c user.email=t@example.com commit -qm 1
@@ -793,7 +794,7 @@ while IFS='|' read -r repaired text damage; do
 done <<'EOF'
 yes|the live checkout has uncommitted changes|echo x >"$forge/new"
 yes|links to, in scripts/ and in review/settings-guard are live now|echo x >>"$forge/review/settings-guard"
-yes|home-guard.sb don't reach the copies in ~/.claude/hooks|echo x >>"$forge/global/AGENTS.md"
+yes|refs-guard don't reach the copies in ~/.claude/hooks|echo x >>"$forge/global/AGENTS.md"
 no|the live checkout has uncommitted changes|echo x >>"$forge/scripts/backup.sh"
 no|the live checkout has uncommitted changes|jq '.theme = "mine"' "$forge/settings/claude.json" >"$c/x"; cp "$c/x" "$forge/settings/claude.json"
 yes|the live checkout is on 'other', not dev|git -C "$forge" checkout -qb other; echo x >>"$forge/global/AGENTS.md"; git -C "$forge" commit -qam other
@@ -854,10 +855,10 @@ days_ago 13; go scripts/doctor.sh; is "an archive of 13 days" "0 " "$rc $out"
 days_ago 15; go scripts/doctor.sh; is "an archive of 15 days: status" 2 "$rc"; has "an archive of 15 days: message" "14 days" "$out"
 go scripts/backup.sh; go scripts/doctor.sh; is "a newer one beside it" "0 " "$rc $out"
 # Each run makes an archive of its own, also within one second, which the stand-in for date names twice. Nothing else is left.
-echo '{"mine": 2}' >"$c/home/.claude.json"; before=$(cksum "$c/home/Backups"/*); mkdir "$c/bin" "$c/tmp"
+echo '{"mine": 2}' >"$c/home/.claude.json"; older=("$c/home/Backups"/*); before=$(cksum "${older[@]}"); mkdir "$c/bin" "$c/tmp"
 printf '#!/bin/bash\necho x >>%q\necho "2027-01-01-00000$(( $(wc -l <%q) / 3 ))"\n' "$c/dates" "$c/dates" >"$c/bin/date"; chmod 755 "$c/bin/date"
 for i in 1 2; do TMPDIR=$c/tmp PATH=$c/bin:$PATH go scripts/backup.sh; is "backup.sh again, $i: its archive has the file of now" "0 {\"mine\": 2}" "$rc $(tar -xzOf "${out%%  *}" .claude.json)"; done
-is "backup.sh again: the older ones stay" "4 $before" "$(find "$c/home/Backups" -type f | wc -l | tr -d ' ') $(cksum "$c/home/Backups"/* | head -n 2)"
+is "backup.sh again: the older ones stay" "4 $before" "$(find "$c/home/Backups" -type f | wc -l | tr -d ' ') $(cksum "${older[@]}")"
 is "backup.sh again: no other file is left" "" "$(ls -A "$c/tmp")"; rm "$c/bin/date"
 # What tar can't finish isn't saved under the name of an archive. A file that changes while tar reads is no such fault.
 before=$(ls "$c/home/Backups")

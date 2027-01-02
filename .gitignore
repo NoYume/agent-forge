@@ -12,3 +12,4 @@ settings.local.json
 !.claude/code-review/
 .claude/code-review/*
 !.claude/code-review/eval/
+/.superpowers/

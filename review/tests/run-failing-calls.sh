@@ -809,7 +809,7 @@ tree
 
 # --- What has changed.
 check; is "nothing has changed, without an option" "0 $nothing" "$rc $said"
-for file in docs/readme.md review/git-guard.sh review/checks/guard/x review/tests/{run.sh,cases.tsv,run-guard-check.sh}; do
+for file in docs/readme.md review/git-guard.sh review/checks/guard/x review/tests/{run.sh,cases.tsv,run-guard-check.sh,guard-faults.tsv}; do
   tree; mkdir -p "$(dirname "$t/$file")"; echo x >>"$t/$file"; [[ $file != docs/* ]] || commit
   join rows --since origin/dev; is "only $file has changed" "0 $nothing" "$rc $said"
 done
