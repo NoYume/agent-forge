@@ -962,6 +962,16 @@ finds() { grep -Eq -- "$2" <<<"$(tr '\n' "$3" <<<"$1")"; }
 joins() { [[ $1 == *git* && $1 =~ merge|pull|-ref|branch ]] && finds "$1" "$joins" "$2"; }
 cleans_env() { [[ $1 == *env*git* ]] && finds "$1" "$clean_env" "$2"; }
 runs_behind_path() { [[ $1 == */* && $1 =~ [[:space:]]$judged_command ]] && finds "$1" "$behind_path" "$2"; }
+# needs_reading [text]: whether a command that is too long, or such a text in it, has the words of something that the guard judges.
+# It asks for the same as the test in front of the rules, but a variable, a {a,b}, a shell or a curl alone isn't enough. It goes by
+# words, so it's no protection against a command that hides them.
+needs_reading() {
+  local takes_hooks=$too_long_for cmd=${1-$cmd} anywhere=${1-$anywhere} typed=${1-$typed}
+  joins "$anywhere" ' ' || cleans_env "$anywhere" ' ' || runs_behind_path "$anywhere" ' ' || may_name "$cmd" || calls_github "$typed" ||
+    has "${w}gh([^[:alnum:]_-]|$)" || { has "${w}curl([^[:alnum:]_-]|$)" && grep -Eqi 'github|repos/' <<<"$anywhere"; } ||
+    (( names_signoff || names_automerge )) || [[ $anywhere =~ $hook_names || "cd $cwd" =~ $takes_hooks || $anywhere =~ $feeds_shell ]]
+}
+feeds_shell='[|][[:space:]]*([^[:space:];&|]*/)?(ba|z|da|k|fi)?sh([^[:alnum:]_.-]|$)|(^|[^[:alnum:]_.-])((ba|z|da|k|fi)?sh|source|\.)[[:space:]]*(<\(|<<<)'   # `... | sh`, which may get any words
 # For a command with more to judge than the hook's time allows.
 # give_up [limit]: too_long takes the limit out of the message and writes it down. `give_up unread` is for a text that it can't read
 # for another reason: refused when the command has the words that the guard looks for.
@@ -4836,14 +4846,15 @@ judge_text() {
   # In a text, `gh pr merge <n>` has a placeholder, which a shell would take for a file to read and one to write.
   [[ ${2:-} != lines || $text != *'merge <'* ]] || text=$(sed -E 's/(merge )<[[:alnum:]_#-]+>/\1N/g' <<<"$text")
   judge "$text"; status=$?
-  case $status in 0) return ;; 3) may_name "$text" || calls_github "$typed" || return 0 ;; *) names_one "$text" || return 0 ;; esac   # 3: too long
+  case $status in 0) return ;; 3) needs_reading "$text" || calls_github "$typed" || return 0 ;; *) names_one "$text" || return 0 ;; esac   # 3: too long
   [[ $status != 3 ]] || give_up 'more than 100 parts, or 5000 words'
   [[ ${2:-} == lines && $status == 4 ]] || give_up unread
   text=$(joined "$text" | LC_ALL=C awk '{ bare = $0; gsub(/["\047\\]/, "", bare) }
     bare ~ /git.*(commit|am|citool|quiltimport|cherry-pick|revert|push|send-pack|remote-(http|ftp|ext|fd)|replay|fast-import|history|--con|--sk|--no-v|core\.[Hh]ooks[Pp]ath)|(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-].*)?[^[:alnum:]_-]merge|curl|(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-].*)?reactions|env.*-(.*[S$`]|-.*s)/')
   while IFS= read -r line; do
     (( ++judged <= 200 )) || give_up
-    judge "$line" || { status=$?; [[ $status == 4 ]] || ! names_one "$line" || { [[ $status != 3 ]] || give_up 'more than 100 parts, or 5000 words'; give_up unread; }; }
+    judge "$line" && continue
+    case $? in 4) ;; 3) ! needs_reading "$line" || give_up 'more than 100 parts, or 5000 words' ;; *) ! names_one "$line" || give_up unread ;; esac
   done <<<"$text"
 }
 # For text that a shell of its own runs: a `cd` and an `export` in it end with it. exported is what skips_hooks is at its end.
@@ -4875,7 +4886,7 @@ changed=$'(`|\\$[({])\002'   # a substitution that prints a changed text
 starts_changed=$'(^|[;&|({\n\036])[[:space:]]*'$changed   # as the first word of a command
 starts='git- gh curl bash zsh dash ksh fish sh source eval exec env sudo'
 changed_text="This hands a shell a text that another program changes first, such as base64, rev or sed, so the guard can't tell what runs. Write the commands out."
-could_not_read="The guard could not read this command to its end, so it can't tell what it commits, pushes or changes on GitHub. Split a command that holds more than 100 others, where a '\$( )' counts for two, run that part on its own, and put long text in a file with the Write tool."
+could_not_read="The guard could not read this command to its end, so it can't tell what it commits, pushes or changes on GitHub. Split a command that holds more than 100 others, where a '\$( )' counts for two, or more than 5000 words, run that part on its own, and put long text in a file with the Write tool."
 env_string="The guard doesn't read the string of 'env -S', which env cuts into words by rules of its own. Write the command out without -S."
 # Prints the command with each text in the place of the `source` or the `eval` that runs it, when the text has a function in it: a
 # heredoc for a file, and a string in quotes. The functions of such a text stay for the commands behind it. A text that lands in a
@@ -4982,16 +4993,6 @@ for reading in 1 2 3 4 5 6 7; do
     { [[ $cmd == *[\$\`]* ]] && { tr '\n' ' ' <<<"$cmd" | grep -Eq "$either" || { [[ $bare != "$cmd" ]] && tr '\n' ' ' <<<"$bare" | grep -Eq "$either"; }; }; } || continue
   eval "exec $((reading + 3))< <(answer_of)"; readings[reading+3]=$!   # 3 is taken
 done
-# needs_reading: whether a command that is too long has the words of something that the guard judges. It asks for the same as the test
-# in front of the rules, but a variable, a {a,b}, a shell or a curl alone isn't enough. It goes by words, so it's no protection
-# against a command that hides them.
-needs_reading() {
-  local takes_hooks=$too_long_for
-  joins "$anywhere" ' ' || cleans_env "$anywhere" ' ' || runs_behind_path "$anywhere" ' ' || may_name "$cmd" || calls_github "$typed" ||
-    has "${w}gh([^[:alnum:]_-]|$)" || { has "${w}curl([^[:alnum:]_-]|$)" && grep -Eqi 'github|repos/' <<<"$anywhere"; } ||
-    (( names_signoff || names_automerge )) || [[ $anywhere =~ $hook_names || "cd $cwd" =~ $takes_hooks || $anywhere =~ $feeds_shell ]]
-}
-feeds_shell='[|][[:space:]]*([^[:space:];&|]*/)?(ba|z|da|k|fi)?sh([^[:alnum:]_.-]|$)|(^|[^[:alnum:]_.-])((ba|z|da|k|fi)?sh|source|\.)[[:space:]]*(<\(|<<<)'   # `... | sh`, which may get any words
 # too_long: what a command gets that is too long for the guard. It is refused first. When the same session comes within half an hour
 # with the same command or a shorter one, which counts as a part of it, that is refused once more, and then it runs. A command with
 # the words that the guard looks for, such as a commit, a push, a merge, a hook or a call to GitHub, never runs: it may do what only
@@ -5005,8 +5006,8 @@ too_long() {
   ! needs_reading || named=true
   step=$({ jq -c . <<<"$input"; [[ ! -e $folder/history.jsonl ]] || tail -c 2000000 "$folder/history.jsonl"; } | jq -Rnc --argjson named "$named" --arg limit "$limit" '
     (input | fromjson) as $i | $i.tool_input.command as $c
-    | [inputs | fromjson? | select(.session == $i.session_id and .agent == $i.agent_id and .at > now - 1800)] as $old
-    | ([$old[] | select(.command == $c)] | last) as $same | ([$old[] | select((.command | length) > ($c | length))] | last) as $longer
+    | [inputs | fromjson? | objects | select(.session == $i.session_id and .agent == $i.agent_id and .at > now - 1800)] as $old
+    | ([$old[] | select(.command == $c)] | last) as $same | ([$old[] | select(.answer != "ran" and (.command | length) > ($c | length))] | last) as $longer
     | {answer: (if ($same or $longer | not) then "split" elif $named then "blocked" elif $same and $same.answer != "split" then "ran" else "again" end),
        at: (now | floor), case: (($same // $longer).case // $i.tool_use_id // (now | tostring)), call: $i.tool_use_id, session: $i.session_id, agent: $i.agent_id,
        folder: $i.cwd, limit: $limit, named: $named, command: $c}')

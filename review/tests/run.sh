@@ -571,6 +571,13 @@ ${evals}git push origin HEAD:refs/heads/main
 EOF
   for case in "${evals}echo a\$X" "${evals}git status \"\$X\""; do expect "may run after all: ${case##*:; }" again "$(ask 1 "$case" "$case" >/dev/null; ask 2 "$case" "$case")"; done
   expect "a command that the guard can't read for another reason isn't in the history" 0 "$(jq -r 'select(.command | length < 50).case' "$live/long-commands/history.jsonl" | grep -c .)"
+  # A long script inside a command counts like a long command when it has the words.
+  while IFS= read -r case; do expect "a long script inside: ${case##*:; }" deny "$(judged "${case//;;;/$'\n'}")"; done <<EOF
+bash -c '${evals}a=\$b; git merge feature/y'
+bash <<X;;;${evals}a=\$b; git branch -m y z;;;X
+bash <<X;;;${evals}a=\$b; gh run delete 5;;;X
+EOF
+  echo 1 >"$live/long-commands/history.jsonl"; expect "a line that is no object stops nothing" split "$(ask 1 "$long")"
   rm -r "$live/long-commands"
   expect "a long command without a history" split "$(ask 1 "$long")"
   expect "its part without a history" split "$(ask 5 "$part")"
