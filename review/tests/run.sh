@@ -140,10 +140,11 @@ table_2() { every_fourth 2; }
 table_3() { every_fourth 3; }
 run_groups table_
 
-# answer <command> [PATH]: what the guard prints, or `status` and the number when it doesn't end with 0.
+# answer <command> [PATH]: what the guard prints in $from or else in feature, or `status` and the number when it doesn't end with 0.
+from=''
 answer() {
   local out status=0
-  out=$(printf '%s' "$1" | jq -Rs --arg d "$tmp/feature" '{tool_input: {command: .}, cwd: $d}' |
+  out=$(printf '%s' "$1" | jq -Rs --arg d "${from:-$tmp/feature}" '{tool_input: {command: .}, cwd: $d}' |
     PATH=${2:-$PATH} GIT_GUARD_OVERRIDES="$tmp/overrides" "$guard" 2>>"$tmp/later_errors") || status=$?
   if (( status )); then echo "status $status"; else printf '%s\n' "$out"; fi
 }
@@ -619,6 +620,11 @@ quick "60 times a chmod in parentheses, and a branch renamed to main" deny "cd .
 # Behind its own limits a loop goes by, unless one of its values may name a hook.
 quick "a hook at the end of a loop with a chmod of 120 files" deny "cd .git/hooks; for f in $(times 'a ' 120) pre-commit; do chmod -x \"\$f\"; done"
 quick "a loop with a chmod of 120 files, and a commit of a hook's file" allow "for f in $(times 'a ' 120); do chmod 644 \"\$f\"; done; git add .husky/pre-commit && git commit -m x"
+# The first push of a new repo has a limit of its own, and behind it the guard refuses.
+repo webhooks feature/x commit
+from=$tmp/webhooks quick "a first push behind a loop with an rm of 101 files, in a folder called webhooks" allow "for f in $(times 'a ' 101); do rm -f \"\$f\"; done; gh repo create o/r --source=. --push"
+quick "the last of 102 first pushes in a loop, from main" deny "for d in $(times '. ' 101) ../main; do gh repo create o/r --source=\"\$d\" --push; done"
+quick "a first push from main behind 101 in a function" deny "f() { gh repo create o/r --source=\"\$1\" --push; }; $(times 'f .; ' 101) f ../main"
 # A command that is too long and only names a folder called hooks passes, unless it may take a hook away.
 quick "40 commits looked up, and a find in a folder called hooks" allow "$(times 'x=$(git log -1 --format=%h a); ' 40) find src/hooks -type f"
 quick "40 folders with an rm in each, and a cd into one called hooks" allow "$(times '(cd p && rm -rf dist); ' 40) cd src/hooks && ls"
