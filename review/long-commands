@@ -12,6 +12,7 @@ git-guard.sh writes ~/.claude/long-commands/history.jsonl, one line for each ste
 this Mac."""
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -19,7 +20,8 @@ from pathlib import Path
 CLAUDE = Path(os.environ.get('CLAUDE_DIR') or Path.home() / '.claude')
 FOLDER = CLAUDE / 'long-commands'
 CASES = CLAUDE / 'hooks' / 'long-commands'
-ENDS = {'ran': 'ran without block', 'blocked': 'stayed blocked'}   # a case without either was broken down
+ENDS = {'ran': 'ran without block', 'blocked': 'stayed blocked'}
+NO_END = 'broken down or given up'   # a case without either
 MOST = 12   # calls of the agent that a case shows
 
 
@@ -39,11 +41,18 @@ def lines(path):
 
 
 def history():
-    """The steps of each case, oldest case first."""
+    """The steps of each case, oldest case first. A command of a session can write in this file, so a line with other things is left out."""
     cases = {}
     for step in lines(FOLDER / 'history.jsonl'):
-        cases.setdefault(step.get('case'), []).append(step)
+        if (all(isinstance(step.get(key), str) for key in ('answer', 'case', 'session', 'command')) and
+                re.fullmatch(r'[\w-]+', step['session']) and isinstance(step.get('at'), int) and 0 < step['at'] < 1e10):
+            cases.setdefault(step['case'], []).append(step)
     return list(cases.values())
+
+
+def visible(text):
+    """The text with each character that a terminal would act on, or wouldn't show, written out, such as \\x1b."""
+    return ''.join(each if each in '\n\t' or each.isprintable() else each.encode('unicode_escape').decode() for each in text)
 
 
 def record(session, call):
@@ -77,14 +86,14 @@ def block(text):
 def write_case(steps, path):
     first = steps[0]
     final = {step.get('command'): step for step in steps if step.get('answer') in ENDS}   # each command once, with its last answer
-    end_of = ', '.join(text for answer, text in ENDS.items() if any(step['answer'] == answer for step in final.values())) or 'broken down'
+    end_of = ', '.join(text for answer, text in ENDS.items() if any(step['answer'] == answer for step in final.values())) or NO_END
     calls, results = record(first.get('session'), first.get('call'))
     ids = [each.get('id') for each in calls]
     start = ids.index(first['call']) + 1 if first.get('call') in ids else len(ids)
     last = steps[-1]   # when it ended the case, what the agent did after it belongs to no case
     end = ids.index(last.get('call')) if last.get('answer') in ENDS and last.get('call') in ids else len(ids)
     refused = {step.get('call') for step in steps}
-    text = [f'{when(first)}   {Path(first.get("folder") or "?").name}   {end_of}\n',
+    text = [f'{when(first)}   {" ".join(Path(str(first.get("folder"))).name.split())}   {end_of}\n',
             f'Folder: {first.get("folder")}. Session: {first.get("session")}.\n', '## 1. Long command\n', f'{len(first.get("command", ""))} characters. The limit it hit: {first.get("limit") or "not known"}.\n', block(first.get('command', '')), '## 2. Broken down\n']
     between = [each for each in calls[start:end][:MOST] if (each.get('input') or {}).get('command') not in final]
     for each in between:
@@ -97,7 +106,9 @@ def write_case(steps, path):
         ran = step['answer'] == 'ran'
         text += ['## 3. Ran without block\n' if ran else '## 3. Stayed blocked, because it has words that the guard looks for\n', block(step.get('command', ''))]
         text += ['Its result:\n', block(results.get(step.get('call'), 'not in the record of the session')[-4000:])] if ran else []
-    path.write_text('\n'.join(text), encoding='utf-8', errors='replace')   # a record can hold half a character
+    new = path.with_suffix('.new')   # a file that is only half written would stay, because a case that has one isn't looked at again
+    new.write_text(visible('\n'.join(text)), encoding='utf-8')
+    new.replace(path)
 
 
 def when(step):
@@ -120,7 +131,7 @@ def main(words):
         return 0
     files = sorted(CASES.glob('*.md'), reverse=True)
     # Those that broke a command down without help come last: the others are what there is to decide about.
-    files.sort(key=lambda path: path.open().readline().rstrip().endswith('broken down'))
+    files.sort(key=lambda path: path.open().readline().rstrip().endswith(NO_END))
     if not words:
         for number, path in enumerate(files, 1):
             print(f'{number:3}  {path.open().readline().rstrip()}')

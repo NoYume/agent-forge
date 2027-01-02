@@ -9193,3 +9193,4 @@ allow	feature	find . -not \( -path ./.git -prune \) -not \( -path ./.husky -prun
 allow	feature	find . ! \( -path './.git/*' -o -path './.husky/*' \) -name '*.tmp' -delete
 allow	feature	find . -type d -name dist -exec rm -rf {}/hooks \;
 allow	feature	find . -name '*.log' ! -path './.husky/*' -delete
+allow	feature	for i in a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a; do export SKIP; export SKIP; export SKIP; export SKIP; export SKIP; export SKIP; export SKIP; export SKIP; done; git branch -M feature/y

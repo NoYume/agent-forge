@@ -4982,6 +4982,16 @@ for reading in 1 2 3 4 5 6 7; do
     { [[ $cmd == *[\$\`]* ]] && { tr '\n' ' ' <<<"$cmd" | grep -Eq "$either" || { [[ $bare != "$cmd" ]] && tr '\n' ' ' <<<"$bare" | grep -Eq "$either"; }; }; } || continue
   eval "exec $((reading + 3))< <(answer_of)"; readings[reading+3]=$!   # 3 is taken
 done
+# needs_reading: whether a command that is too long has the words of something that the guard judges. It asks for the same as the test
+# in front of the rules, but a variable, a {a,b}, a shell or a curl alone isn't enough. It goes by words, so it's no protection
+# against a command that hides them.
+needs_reading() {
+  local takes_hooks=$too_long_for
+  joins "$anywhere" ' ' || cleans_env "$anywhere" ' ' || runs_behind_path "$anywhere" ' ' || may_name "$cmd" || calls_github "$typed" ||
+    has "${w}gh([^[:alnum:]_-]|$)" || { has "${w}curl([^[:alnum:]_-]|$)" && grep -Eqi 'github|repos/' <<<"$anywhere"; } ||
+    (( names_signoff || names_automerge )) || [[ $anywhere =~ $hook_names || "cd $cwd" =~ $takes_hooks || $anywhere =~ $feeds_shell ]]
+}
+feeds_shell='[|][[:space:]]*([^[:space:];&|]*/)?(ba|z|da|k|fi)?sh([^[:alnum:]_.-]|$)|(^|[^[:alnum:]_.-])((ba|z|da|k|fi)?sh|source|\.)[[:space:]]*(<\(|<<<)'   # `... | sh`, which may get any words
 # too_long: what a command gets that is too long for the guard. It is refused first. When the same session comes within half an hour
 # with the same command or a shorter one, which counts as a part of it, that is refused once more, and then it runs. A command with
 # the words that the guard looks for, such as a commit, a push, a merge, a hook or a call to GitHub, never runs: it may do what only
@@ -4989,17 +4999,17 @@ done
 # It isn't in hooks/, because home-guard starts this hook too and refuses writes there. Without that folder, and when nothing can be
 # written there, the command stays refused. This is for a while: review/long-commands shows the cases, and its header says more.
 too_long() {
-  local folder=${BASH_SOURCE[0]%/*}/../long-commands step named='' limit='7 seconds' takes_hooks=$too_long_for
+  local folder=${BASH_SOURCE[0]%/*}/../long-commands step named=false limit='7 seconds'
   if [[ $late != 1 ]]; then limit=${late#*(limit: }; limit=${limit%%)*}; elif (( SECONDS < 7 )); then limit='bash stopped reading it'; fi
   [[ -d $folder && -w $folder ]] || deny "$could_not_read"
-  ! { joins "$anywhere" ' ' || cleans_env "$anywhere" ' ' || may_name "$cmd" || calls_github "$typed" || [[ $anywhere =~ $hook_names ]]; } || named=1
-  step=$({ jq -c . <<<"$input"; [[ ! -e $folder/history.jsonl ]] || tail -n 300 "$folder/history.jsonl"; } | jq -Rnc --arg named "$named" --arg limit "$limit" '
+  ! needs_reading || named=true
+  step=$({ jq -c . <<<"$input"; [[ ! -e $folder/history.jsonl ]] || tail -c 2000000 "$folder/history.jsonl"; } | jq -Rnc --argjson named "$named" --arg limit "$limit" '
     (input | fromjson) as $i | $i.tool_input.command as $c
     | [inputs | fromjson? | select(.session == $i.session_id and .agent == $i.agent_id and .at > now - 1800)] as $old
     | ([$old[] | select(.command == $c)] | last) as $same | ([$old[] | select((.command | length) > ($c | length))] | last) as $longer
-    | {answer: (if ($same or $longer | not) then "split" elif $named != "" then "blocked" elif $same and $same.answer != "split" then "ran" else "again" end),
+    | {answer: (if ($same or $longer | not) then "split" elif $named then "blocked" elif $same and $same.answer != "split" then "ran" else "again" end),
        at: (now | floor), case: (($same // $longer).case // $i.tool_use_id // (now | tostring)), call: $i.tool_use_id, session: $i.session_id, agent: $i.agent_id,
-       folder: $i.cwd, limit: $limit, command: $c}')
+       folder: $i.cwd, limit: $limit, named: $named, command: $c}')
   [[ $step == '{"answer":"'* ]] && (umask 077; printf '%s\n' "$step" >>"$folder/history.jsonl") || deny "$could_not_read"
   case $step in
     '{"answer":"ran"'*) exit 0 ;;
