@@ -926,7 +926,7 @@ names_one() {
 hook_switch='(HUSKY|HUSKY_SKIP_HOOKS|LEFTHOOK|LEFTHOOK_EXCLUDE|SKIP_SIMPLE_GIT_HOOKS|OVERCOMMIT_DISABLED?|SKIP_CHECKS|SKIP_HOOKS)[+]?=|SKIP[+]?=([^$0f[:space:];&|)]|0[^[:space:];&|)]|f([^a]|a([^l]|l([^s]|s([^e]|e[^[:space:];&|)]))))|[$]([^(]|[(][^(]))'   # not `SKIP=$((SKIP+1))`, `SKIP=0` and `SKIP=false`
 # Whether the text $1 may name the folder of the hooks, also in a pattern (`.git/h*`).
 near_hooks() { [[ $1 == *hook* || $1 == *husk* || $1 == *.git/h* ]]; }
-takes_hooks='(^|[^[:alnum:]_.-])(cd|pushd|-C|rm|mv|chmod|unlink|trash|truncate|find)([[:space:]]|&>|[<>][&|]?)([^;&|]|[<>][&|]|&>)*(\.git/h|husk|\.git-?hooks|git-path hooks|hooks[Pp]ath\)|-dir\)/hooks|hooks\)?/+(pre|post|commit|prepare|applypatch|reference)-'
+takes_hooks='(^|[^[:alnum:]_.-])(cd|pushd|-C|rm|mv|chmod|unlink|trash|truncate|find)([[:space:]]|&>|[<>][&|]?)([^;&|]|[<>][&|]|&>)*(\.git/h|husk|\.git-?hooks|git-path hooks|hooks[Pp]ath\)|-dir\)/hooks|hooks\)?/+(pre|post|commit|prepare|applypatch|reference|sendemail|proc|push-to|fsmonitor|p4)-'
 too_long_for="$takes_hooks"')|(^|[^[:alnum:]_.-])(cd|pushd)[[:space:]]+[^[:space:];&|]*\.git/*([[:space:];&|)]|$)'   # behind a limit, where the word hooks alone isn't enough
 takes_hooks+='|hooks/*([[:space:];&|)]|$)|hooks?[][*?{},]|hooks\)?/+([^[:space:]/]*[][*?{]|\.))'
 # The programs that count under another name too, and the git commands that matter behind such a name or a variable.
@@ -3478,10 +3478,10 @@ export_name() { # export_name <NAME, NAME=value or a *>
 # A file that this shell runs itself. Only there an `export` in a text reaches the commands behind it. `git add . && ...` is none.
 sources='(^|[[:space:];&|({\\"'"'"'])(eval[[:space:]][^;&|]*[$`]|(source|\.)[[:space:]]+[^-;&|)>[:space:]])'
 # The file of a hook, and the folder that holds them all.
-hook_file='((^|[/ ])(\.husky|\.git-?hooks|core\.hooks[Pp]ath)|(\.git(/modules/[^ ]+)?|git-path|-dir\))[/ ]hooks)\)?(/((pre|post|commit|prepare|applypatch|reference)-[a-z*-]+|update|sendemail-validate|[a-z_/-]*[{].*|[a-z-]*[*?[][][a-z*?!-]*|_|_/[a-z*-]+))?\)?$'
+hook_file='((^|[/ ])(\.husky|\.git-?hooks|core\.hooks[Pp]ath)|(\.git(/modules/[^ ]+)?|git-path|-dir\))[/ ]hooks)\)?(/((pre|post|commit|prepare|applypatch|reference)-[a-z*-]+|p4-[a-z*-]+|update|sendemail-validate|proc-receive|push-to-checkout|fsmonitor-watchman|[a-z4_/-]*[{].*|[a-z4-]*[*?[][][a-z4*?!-]*|_|_/[a-z*-]+))?\)?$'
 # A project has other folders called hooks. In a plain one only the names that git runs count, also in front of a brace, and as the
 # first one in it.
-hook_file+='|(^|[/ ])(git-?)?hooks\)?/[{]?((pre|post)-[{]?(commit|push|rebase|merge|merge-commit|checkout|rewrite|applypatch|auto-gc|receive|update|index-change)|(prepare-)?commit-msg|applypatch-msg|reference-transaction)(\*|[{,].*)?\)?$'
+hook_file+='|(^|[/ ])(git-?)?hooks\)?/[{]?((pre|post)-[{]?(commit|push|rebase|merge|merge-commit|checkout|rewrite|applypatch|auto-gc|receive|update|index-change)|(prepare-)?commit-msg|applypatch-msg|reference-transaction|sendemail-validate|proc-receive|push-to-checkout|fsmonitor-watchman|p4-(((prepare|post)-)?changelist|pre-submit))(\*|[{,].*)?\)?$'
 # A substitution that prints names.
 prints_names='[(`] *(ls|find|fd|echo|printf|git ls-files) '
 may_name_hook() { near_hooks "$here/$astray/$1" || [[ $1 == *[\$\`*?[{]* ]]; }
@@ -3566,7 +3566,7 @@ takes_away() {
 }
 # What git runs, and the folders around it. When the name that a find looks for fits none of these, it leaves the hooks alone.
 git_runs=({applypatch,commit,prepare-commit}-msg {pre,post}-{applypatch,commit,merge-commit,merge,push,rebase,checkout,rewrite,receive,update,auto-gc,index-change}
-  update proc-receive push-to-checkout reference-transaction sendemail-validate fsmonitor-watchman .git hooks .husky _ {.,}git{,-}hooks)
+  update proc-receive push-to-checkout reference-transaction sendemail-validate fsmonitor-watchman p4-{{,prepare-,post-}changelist,pre-submit} .git hooks .husky _ {.,}git{,-}hooks)
 # finds_away <words>: the same for a find that deletes what it finds or hands it to such a program. What it finds is where it looks and
 # the name or the path that it looks for.
 finds_away() {

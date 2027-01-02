@@ -8138,6 +8138,17 @@ deny	feature	find>log .husky -delete
 allow	feature	rm>log a; cat .husky/pre-commit
 allow	feature	rm -f a &>/dev/null; cat .husky/pre-commit
 allow	feature	rm>log a & ls .git/hooks
+deny	feature	rm .git/hooks/push-to-checkout
+deny	feature	rm .git/hooks/p4-pre-submit
+deny	feature	chmod -x .git/hooks/fsmonitor-watchman
+deny	feature	mv .git/hooks/proc-receive off
+deny	feature	rm .git/hooks/p4*
+deny	feature	rm hooks/p4-{post-changelist,pre-submit}
+deny	feature	cd hooks && rm sendemail-validate
+deny	feature	find .git/hooks -name 'p4-*' -delete
+allow	feature	rm .git/hooks/fsmonitor-watchman.sample
+allow	feature	rm src/hooks/p4-client.ts src/hooks/push-to-talk.ts
+allow	feature	find . -name 'p4-*.ts' -delete
 deny	feature	true && HUSKY=0 git merge feature/y
 deny	feature	(export SKIP=eslint; git commit -m x)
 allow	feature	(export HUSKY=0; bun install); git commit -m x
